@@ -55,8 +55,6 @@ var fwServices = []fwService{
 	{ID: "artnet", Label: "Art-Net", UDP: []string{"6454"}},
 	{ID: "nodered", Label: "Node-RED", TCP: []string{"1880"}},
 	{ID: "mqtt", Label: "MQTT (Mosquitto)", TCP: []string{"1883"}},
-	{ID: "avakiosc", Label: "AVAkiOSC (web admin, OSC, UDP)", TCP: []string{"8080"}, UDP: []string{"9000", "9100"}},
-	{ID: "avakiosc-apps", Label: "AVAkiOSC Node.js apps", TCP: []string{"3001-3020"}},
 	{ID: "iperf3", Label: "iPerf3 server", TCP: []string{"5201"}, UDP: []string{"5201"}},
 	{ID: "tailscale", Label: "Tailscale", UDP: []string{"41641"}},
 	{ID: "zerotier", Label: "ZeroTier", UDP: []string{"9993"}},
@@ -93,6 +91,13 @@ func newFwManager(dir string) *fwManager {
 	if b, err := os.ReadFile(filepath.Join(dir, fwConfFile)); err == nil {
 		var c FwCfg
 		if json.Unmarshal(b, &c) == nil && c.Zones != nil {
+			// drop services that are no longer offered (a removed app), so the page can still save
+			for name, z := range c.Zones {
+				z.Services = slices.DeleteFunc(z.Services, func(id string) bool {
+					return !slices.ContainsFunc(fwServices, func(s fwService) bool { return s.ID == id })
+				})
+				c.Zones[name] = z
+			}
 			m.cfg = c
 		}
 	}

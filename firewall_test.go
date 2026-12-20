@@ -1,6 +1,9 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -69,5 +72,20 @@ func TestRenderFirewall(t *testing.T) {
 	}
 	if !strings.Contains(s, "chain zone_1 {\n\t\t# lan2.10\n\t\taccept") {
 		t.Errorf("open zone:\n%s", s)
+	}
+}
+
+func TestFirewallLoadDropsRemovedServices(t *testing.T) {
+	dir := t.TempDir()
+	saved := `{"enabled":true,"zones":{"lan1":{"policy":"services","services":["webui","avakiosc","ssh"]}}}`
+	if err := os.WriteFile(filepath.Join(dir, fwConfFile), []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := newFwManager(dir)
+	if got := m.cfg.Zones["lan1"].Services; !slices.Equal(got, []string{"webui", "ssh"}) {
+		t.Errorf("services = %v", got)
+	}
+	if err := validateFw(&m.cfg); err != nil {
+		t.Errorf("loaded config does not validate: %v", err)
 	}
 }

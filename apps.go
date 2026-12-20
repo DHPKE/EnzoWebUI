@@ -118,21 +118,6 @@ curl -fsSL https://github.com/node-red/linux-installers/releases/latest/download
 bash /tmp/nodered-install.sh --confirm-install --confirm-root --skip-pi --no-init --nodered-user=nodered
 rm -f /tmp/nodered-install.sh`
 
-// AVAkiOSC: its app files, straight from the repository (the installer has no version)
-const avakioscFiles = `u=https://raw.githubusercontent.com/DHPKE/AVAkiOSC/main
-fetch_avakiosc() {
-  for f in app/avakiosc.py app/webadmin.py app/screensaver.html app/nodeapps.py app/install-node.sh electron/webadmin/pke-logo.svg; do
-    wget -q --no-hsts --tries=3 --timeout=60 -O "$1/${f##*/}" "$u/$f"
-  done
-}
-hash_avakiosc() { (cd "$1" && cat avakiosc.py webadmin.py screensaver.html nodeapps.py install-node.sh pke-logo.svg 2>/dev/null) | sha256sum | cut -c1-12; }`
-
-// AVAkiOSC's own installer does install, update and remove: it records everything it adds or
-// changes (/var/lib/avakiosc-install) and --uninstall undoes exactly that.
-const avakioscInstaller = `avk_installer() {
-  wget -q --no-hsts --tries=3 --timeout=60 -O /tmp/setup-avakiosc.sh https://raw.githubusercontent.com/DHPKE/AVAkiOSC/main/Debian-installer/setup-avakiosc.sh
-}`
-
 // AvaScan: its installer from the latest release installs, or updates to that release.
 const avascanInstall = `need curl ca-certificates
 step "Getting the latest AvaScan release from github.com/DHPKE/AvaScanPorts"
@@ -267,53 +252,6 @@ rm -rf /usr/local/share/avascan-web /var/lib/avascan
 systemctl daemon-reload
 if id avascan >/dev/null 2>&1; then userdel avascan; fi
 step "AvaScan removed."`,
-	},
-	{
-		ID: "avakiosc", Name: "AVAkiOSC", Available: true,
-		Description: "OSC/UDP-controlled full-screen browser kiosk on the HDMI output, with a web admin page.",
-		Ports:       []string{"8080/tcp", "9000/udp", "9100/udp"}, WebPort: "8080/", WebScheme: "http",
-		Res: resources{RAM: "150-300 MB (WPE WebKit straight on HDMI, no X server)", Disk: "about 500 MB (WPE WebKit, Python, Node.js runtime for Node.js apps)", CPU: "20-100 % of one or more cores, depending on the web page"},
-		Note: "Uses the AVAkiOSC Debian installer in appliance mode: it picks the browser from the hardware (WPE WebKit on the Enzo), shows it full screen on HDMI and checks that its picture really reaches the HDMI output. " +
-			"Creates the user 'kiosk' (locked password) with autologin on the HDMI console. Time zone, locale and time sync stay as they are. " +
-			"Remove takes away everything the install added and restores what it changed. Default web admin login admin/changeme - change it.",
-		marker: []string{"/etc/systemd/system/avakiosc.service"}, service: "avakiosc",
-		check: avakioscFiles + `
-t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
-fetch_avakiosc "$t" || { echo "$(hash_avakiosc /opt/avakiosc/app) ?"; exit 0; }
-echo "$(hash_avakiosc /opt/avakiosc/app) $(hash_avakiosc "$t")"`,
-		update: `need wget ca-certificates
-` + avakioscInstaller + `
-step "Downloading the latest AVAkiOSC installer"
-avk_installer
-step "Updating the AVAkiOSC app and service files (settings are kept)"
-bash /tmp/setup-avakiosc.sh --update
-rm -f /tmp/setup-avakiosc.sh`,
-		install: `need wget ca-certificates
-` + avakioscInstaller + `
-step "Downloading the AVAkiOSC installer"
-avk_installer
-step "Running it: hardware check, browser, services, HDMI check (takes a while)"
-rc=0
-bash /tmp/setup-avakiosc.sh --appliance --yes || rc=$?
-rm -f /tmp/setup-avakiosc.sh
-if [ "$rc" -ne 0 ]; then step "AVAkiOSC could not be installed (the system was put back as it was)"; exit "$rc"; fi
-step "AVAkiOSC is installed and shows its page on HDMI; web admin: http://<this device>:8080"`,
-		remove: `if [ -f /var/lib/avakiosc-install/setup-avakiosc.sh ]; then
-  step "Removing AVAkiOSC with its install record (everything it added, everything it changed)"
-  bash /var/lib/avakiosc-install/setup-avakiosc.sh --uninstall
-  exit 0
-fi
-step "No install record (installed by an older installer): removing the known parts"
-systemctl disable --now avakiosc.service avakiosc-webadmin.service || true
-rm -f /etc/systemd/system/avakiosc.service /etc/systemd/system/avakiosc-webadmin.service
-rm -f /etc/systemd/system/getty@tty1.service.d/override.conf
-for t in 2 3 4 5 6; do systemctl unmask getty@tty$t.service || true; done
-systemctl daemon-reload
-rm -rf /opt/avakiosc /etc/avakiosc /etc/chromium/policies/managed/avakiosc_policies.json /etc/opt/chrome/policies/managed/avakiosc_policies.json /etc/sudoers.d/kiosk-limited
-if id kiosk >/dev/null 2>&1; then pkill -u kiosk || true; sleep 2; userdel -r kiosk || true; fi
-purge_installed chromium xserver-xorg xserver-xorg-legacy xinit openbox x11-xserver-utils unclutter xdotool x11-utils xinput onboard dconf-cli xprintidle
-systemctl restart getty@tty1 || true
-step "AVAkiOSC removed."`,
 	},
 	{
 		ID: "avantp", Name: "AvaNTPServerPorts", Available: true,
