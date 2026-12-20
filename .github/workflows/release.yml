@@ -1,0 +1,62 @@
+# Enzo WebUI: test, build for the Enzo (32-bit ARM) and publish a release on
+# every push to main. Enzos update from the latest release:
+# enzo-webui-armv7, VERSION and SHA256SUMS (System > Updates in the WebUI).
+name: Release
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Build for armv7
+        run: |
+          version="r${{ github.run_number }}-$(echo ${{ github.sha }} | cut -c1-7)"
+          mkdir dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
+            go build -trimpath -ldflags "-s -w -X main.version=$version" -o dist/enzo-webui-armv7 .
+          echo "$version" > dist/VERSION
+          cd dist && sha256sum VERSION enzo-webui-armv7 > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enzo-webui-armv7
+          if-no-files-found: error
+          path: dist/*
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: enzo-webui-armv7
+          path: dist
+      - name: Publish
+        run: |
+          gh release create "r${{ github.run_number }}" dist/* --target "$GITHUB_SHA" --latest \
+            --title "Enzo WebUI $(cat dist/VERSION)" \
+            --notes "Built from $GITHUB_SHA. Enzos install it from the WebUI: System > Updates > Update WebUI."
