@@ -56,6 +56,7 @@ var fwServices = []fwService{
 	{ID: "nodered", Label: "Node-RED", TCP: []string{"1880"}},
 	{ID: "mqtt", Label: "MQTT (Mosquitto)", TCP: []string{"1883"}},
 	{ID: "avakiosc", Label: "AVAkiOSC (web admin, OSC, UDP)", TCP: []string{"8080"}, UDP: []string{"9000", "9100"}},
+	{ID: "avakiosc-apps", Label: "AVAkiOSC Node.js apps", TCP: []string{"3001-3020"}},
 	{ID: "iperf3", Label: "iPerf3 server", TCP: []string{"5201"}, UDP: []string{"5201"}},
 	{ID: "tailscale", Label: "Tailscale", UDP: []string{"41641"}},
 	{ID: "zerotier", Label: "ZeroTier", UDP: []string{"9993"}},
