@@ -1,7 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -252,5 +255,60 @@ func TestDHCPClientID(t *testing.T) {
 	}
 	if s := renderNetwork("lan1", 100, IfCfg{Mode: "static", Address: "10.0.0.2/24"}, nil, false); strings.Contains(s, "ClientIdentifier") {
 		t.Errorf("static must not get a client id:\n%s", s)
+	}
+}
+
+// Ports: the lanN that exist (Raspberry Pi), always lan1+lan2 on the Enzo and when there are none.
+func TestDetectPorts(t *testing.T) {
+	dir := t.TempDir()
+	names := func(p []portDef) (s []string) {
+		for _, x := range p {
+			s = append(s, x.Name+" "+x.File+" "+fmt.Sprint(x.Metric))
+		}
+		return
+	}
+	if got := names(detectPorts(dir, false)); !slices.Equal(got, []string{"lan1 20-lan1.network 100", "lan2 21-lan2.network 200"}) {
+		t.Errorf("none present: %v", got)
+	}
+	for _, n := range []string{"lan1", "lan3", "eth0", "lan9"} {
+		if err := os.Mkdir(filepath.Join(dir, n), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := names(detectPorts(dir, false)); !slices.Equal(got, []string{"lan1 20-lan1.network 100", "lan3 22-lan3.network 300"}) {
+		t.Errorf("lan1+lan3: %v", got)
+	}
+	if got := names(detectPorts(dir, true)); len(got) != 2 || got[1] != "lan2 21-lan2.network 200" {
+		t.Errorf("Enzo: %v", got)
+	}
+}
+
+// One port: no switch mode. Three ports: all three join br0, and the lockout check covers each.
+func TestPortsVariable(t *testing.T) {
+	saved := ports
+	defer func() { ports = saved }()
+	ports = []portDef{portNumber(1)}
+	c := defaultNetCfg()
+	c.Mode = "switch"
+	if _, err := validateNet(c); err == nil {
+		t.Error("switch mode accepted with one port")
+	}
+	ports = []portDef{portNumber(1), portNumber(2), portNumber(3)}
+	c = defaultNetCfg()
+	c.Mode = "switch"
+	next, err := validateNet(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := renderFiles(next, "")
+	for _, f := range []string{"20-lan1.network", "21-lan2.network", "22-lan3.network"} {
+		if !strings.Contains(files[f], "Bridge=br0") {
+			t.Errorf("%s not in the bridge:\n%s", f, files[f])
+		}
+	}
+	fw := FwCfg{Enabled: true, Zones: map[string]fwZone{
+		"lan1": {Policy: "open"}, "lan2": {Policy: "open"}, "lan3": {Policy: "services", Services: []string{"ssh"}}}}
+	if msg := lockoutAfterModeChange(fw, "br0", true, false); !strings.Contains(msg, "lan3") {
+		t.Errorf("lockout check missed lan3: %q", msg)
 	}
 }

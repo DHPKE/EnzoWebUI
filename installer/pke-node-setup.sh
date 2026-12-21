@@ -6,15 +6,17 @@
 #      (the user set in Raspberry Pi Imager). No user or password is created or changed.
 #   4. installs apps, only those named with --apps (otherwise on demand on the Apps page)
 #   5. sets up the board (Raspberry Pi CM4: USB host, I2C for the OLED)
-#   6. hands the network to systemd-networkd: the on-board port becomes lan1, the second
-#      wired port lan2 (as on the Enzo), then reboots. If no address comes up after the
-#      reboot, the old network setup is put back and the device reboots once more.
+#   6. hands the network to systemd-networkd and names the wired ports lan1 ... lanN (the
+#      on-board port is lan1, as on the Enzo; then PCIe ports, then USB adapters), then
+#      reboots. If the port you are connected through has no address after the reboot, the
+#      old network setup is put back and the device reboots once more.
 #
 # Download and run it (as root; it asks before changing anything):
 #   curl -fsSLO https://github.com/DHPKE/EnzoWebUI/releases/latest/download/pke-node-setup.sh
 #   sudo bash pke-node-setup.sh
 # Options:
-#   --yes              no questions
+#   --check            only show what it would do, change nothing
+#   --yes              no questions (needed when there is no terminal to ask on)
 #   --hostname NAME    set the host name (answers as NAME.local); default: keep it
 #   --apps a,b         also install these apps (ids as on the Apps page, e.g. mosquitto,nodered)
 #   --poe-plus         load the Raspberry Pi PoE+ HAT overlay (fan control) explicitly
@@ -29,7 +31,7 @@ set -euo pipefail
 REPO=DHPKE/EnzoWebUI
 HOSTNAME_NEW=
 APPS=
-YES=0 SLIM=1 NETWORK=1 REBOOT=0 POE_PLUS=0 KEEP_BT=0
+YES=0 CHECK=0 SLIM=1 NETWORK=1 REBOOT=0 POE_PLUS=0 KEEP_BT=0
 STATE=/var/lib/pke-node-setup
 BACKUP=/var/backups/pke-node-setup
 LOG=/var/log/pke-node-setup.log
@@ -46,6 +48,7 @@ booted() { [ -d /run/systemd/system ]; }   # false in a chroot: nothing is start
 while [ $# -gt 0 ]; do
   case "$1" in
     --yes|-y) YES=1 ;;
+    --check) CHECK=1 ;;
     --hostname) HOSTNAME_NEW=${2:?--hostname needs a name}; shift ;;
     --apps) APPS=${2:?--apps needs a list}; shift ;;
     --repo) REPO=${2:?--repo needs owner/name}; shift ;;
@@ -90,42 +93,71 @@ ADMINS=$(getent group sudo | cut -d: -f4 | tr ',' ' ')
 [ -n "$ADMINS" ] || die "no user in group sudo to log in to the WebUI: create one first (Raspberry Pi Imager settings, or adduser + usermod -aG sudo)"
 
 # Network checks (step 6): which ports become lan1/lan2, and is it safe to switch over?
-wired() {   # on-board and PCIe Ethernet, not Wi-Fi, not USB, not virtual
-  local d n
+driver() { basename "$(readlink -f "/sys/class/net/$1/device/driver")"; }
+idpath() { udevadm info -q property -p "/sys/class/net/$1" 2>/dev/null | sed -n 's/^ID_PATH=//p'; }
+# Raspberry Pi 1-3 have their Ethernet on the internal USB hub (smsc95xx; lan78xx on the 3B+),
+# always at the same USB position; a USB adapter plugged in from outside is never there.
+onboard_usb() {
+  [ "$IS_PI" = 1 ] || return 1
+  case "$(driver "$1")" in smsc95xx|lan78xx) ;; *) return 1 ;; esac
+  case "$(idpath "$1")" in *-usb-0:1.1:1.0|*-usb-0:1.1.1:1.0) return 0 ;; esac
+  return 1
+}
+# Wired Ethernet ports (not Wi-Fi, not virtual) as "<order> <USB/PCI path> <name>": the on-board port
+# first (0), then PCIe and other built-in ports (1), then USB adapters (2), each by its position.
+wired() {
+  local d n o
   for d in /sys/class/net/*; do
     n=${d##*/}
     [ -e "$d/device" ] && [ ! -e "$d/wireless" ] && [ ! -e "$d/phy80211" ] || continue
     [ "$(cat "$d/type")" = 1 ] || continue
-    case "$(readlink -f "$d/device")" in */usb*) continue ;; esac
-    echo "$n"
-  done
+    if [ "$(driver "$n")" = bcmgenet ] || onboard_usb "$n"; then o=0
+    else case "$(readlink -f "$d/device")" in */usb*) o=2 ;; *) o=1 ;; esac; fi
+    echo "$o $(idpath "$n") $n"
+  done | sort -k1,1n -k2,2
 }
-driver() { basename "$(readlink -f "/sys/class/net/$1/device/driver")"; }
-idpath() { udevadm info -q property -p "/sys/class/net/$1" 2>/dev/null | sed -n 's/^ID_PATH=//p'; }
 
-LAN1='' LAN2=''
+MAXPORTS=8                 # the WebUI manages lan1 ... lan8
+PORTS=() TARGET=() GUARD_IF=lan1 RENAME=0
 if [ "$NETWORK" = 1 ]; then
-  mapfile -t PORTS < <(wired)
-  for n in "${PORTS[@]}"; do [ "$(driver "$n")" = bcmgenet ] && LAN1=$n; done   # Raspberry Pi on-board port
-  for n in "${PORTS[@]}"; do   # the others in order: lan1 if still free, then lan2 (52Pi board: the RTL8111E)
-    [ "$n" = "$LAN1" ] && continue
-    if [ -z "$LAN1" ]; then LAN1=$n; elif [ -z "$LAN2" ]; then LAN2=$n; fi
+  mapfile -t WIRED < <(wired)
+  mapfile -t PORTS < <(printf '%s\n' "${WIRED[@]}" | awk 'NF {print $NF}')
+  [ ${#PORTS[@]} -gt 0 ] || die "no wired Ethernet port found (use --no-network to keep the current network setup)"
+  # Ports already named lanN keep their name (a re-run); the others get the next free number, in order.
+  used=" "
+  for n in "${PORTS[@]}"; do [[ "$n" =~ ^lan[1-8]$ ]] && used+="$n "; done
+  for n in "${PORTS[@]}"; do
+    if [[ "$n" =~ ^lan[1-8]$ ]]; then TARGET+=("$n"); continue; fi
+    t=''
+    for k in $(seq 1 $MAXPORTS); do case "$used" in *" lan$k "*) ;; *) t=lan$k; break ;; esac; done
+    if [ -z "$t" ]; then warn "more than $MAXPORTS wired ports: $n is left as it is"; TARGET+=("$n"); continue; fi
+    used+="$t "; TARGET+=("$t"); RENAME=1
   done
-  [ -n "$LAN1" ] || die "no wired Ethernet port found (use --no-network to keep the current network setup)"
-  if [ "$IS_CM4" = 1 ] && [ -z "$LAN2" ]; then
-    warn "only one wired port found. On the CM4 router board the second one is the RTL8111E (driver r8169):"
-    warn "check 'dmesg | grep -i r8169' (missing firmware: firmware-realtek). Continuing with lan1 only."
+  builtin=$(printf '%s\n' "${WIRED[@]}" | awk '$1 != 2' | grep -c .)   # not USB adapters
+  if [ "$IS_CM4" = 1 ] && [ "$builtin" -lt 2 ]; then
+    warn "only one built-in wired port found. On the CM4 router board the second one is the RTL8111E (driver"
+    warn "r8169): check 'dmesg | grep -i r8169' (missing firmware: firmware-realtek). It can be named later by running this again."
   fi
-  if [ "$LAN1" != lan1 ]; then   # not switched over yet
-    DEV=$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}')
-    if [ -n "$DEV" ] && [ "$DEV" != "$LAN1" ] && [ "$DEV" != "$LAN2" ]; then
-      die "the network runs over $DEV, which the WebUI does not manage; connect a cable to $LAN1 or use --no-network"
-    fi
-    if [ -n "$DEV" ] && ! ip -4 -o addr show dev "$DEV" | grep -q dynamic; then
+  # the port this connection runs over must work afterwards: the rollback guard watches it
+  DEV=$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}')
+  if [ -n "$DEV" ]; then
+    for i in "${!PORTS[@]}"; do [ "${PORTS[$i]}" = "$DEV" ] && GUARD_IF=${TARGET[$i]}; done
+    case " ${PORTS[*]} " in
+      *" $DEV "*) ;;
+      *) die "the network runs over $DEV, which is not a wired port; connect a cable or use --no-network" ;;
+    esac
+    if [ "$RENAME" = 1 ] && ! ip -4 -o addr show dev "$DEV" | grep -q dynamic; then
       die "$DEV has a fixed address; the node starts with DHCP. Switch it to DHCP first, or use --no-network and set the address in the WebUI later"
     fi
   fi
 fi
+port_map() {   # "eth0 -> lan1, eth1 -> lan2"
+  local i out=''
+  for i in "${!PORTS[@]}"; do
+    if [ "${PORTS[$i]}" = "${TARGET[$i]}" ]; then out+="${out:+, }${TARGET[$i]}"; else out+="${out:+, }${PORTS[$i]} -> ${TARGET[$i]}"; fi
+  done
+  echo "$out"
+}
 
 echo "PKE node setup on $MODEL, ${PRETTY_NAME} ($ARCH)"
 echo "  1. slim the OS                $([ $SLIM = 1 ] && echo yes || echo skipped)"
@@ -134,11 +166,13 @@ echo "  3. WebUI from github.com/$REPO, login: $ADMINS"
 echo "  4. apps                       ${APPS:-none (install them on the Apps page)}"
 echo "  5. board                      $([ $IS_CM4 = 1 ] && echo 'CM4: USB host, I2C' || { [ $IS_PI = 1 ] && echo 'Raspberry Pi: I2C' || echo 'nothing to do'; })"
 if [ "$NETWORK" = 1 ]; then
-  echo "  6. network                    systemd-networkd, ${LAN1} -> lan1${LAN2:+, $LAN2 -> lan2}, then reboot"
+  echo "  6. network                    systemd-networkd, $(port_map), then reboot"
 else
   echo "  6. network                    skipped"
 fi
-if [ "$YES" != 1 ] && [ -r /dev/tty ]; then
+if [ "$CHECK" = 1 ]; then echo "(--check: nothing changed)"; exit 0; fi
+if [ "$YES" != 1 ]; then
+  { : </dev/tty; } 2>/dev/null || die "no terminal to ask on: run it with --yes"
   read -rp "Go ahead? [y/N] " a </dev/tty
   case "$a" in y|Y|yes) ;; *) echo "Nothing changed."; exit 0 ;; esac
 fi
@@ -362,7 +396,7 @@ fi
 
 NEED_REBOOT=0
 if [ "$NETWORK" = 1 ]; then
-  say "6. Network: systemd-networkd with lan1${LAN2:+ and lan2}"
+  say "6. Network: systemd-networkd with $(port_map)"
   # DNS and mDNS (<hostname>.local, WebUI/SSH announcements) from systemd-resolved; it takes over
   # /etc/resolv.conf, so nothing is downloaded after this
   "${APT[@]}" install --no-install-recommends systemd-resolved
@@ -388,7 +422,7 @@ Name=%H
 Type=_ssh._tcp
 Port=22
 EOF
-  # stable names: the on-board port is lan1, the second wired port lan2 (as the WebUI expects)
+  # stable names lan1 ... lanN, as the WebUI expects; matched by the port's position (USB/PCI path)
   name_port() {   # name_port <current name> <new name>
     local p
     p=$(idpath "$1")
@@ -400,8 +434,9 @@ EOF
       echo "Name=$2"
     } | put "/etc/systemd/network/10-pke-$2.link"
   }
-  [ "$LAN1" = lan1 ] || { name_port "$LAN1" lan1; NEED_REBOOT=1; }
-  [ -z "$LAN2" ] || [ "$LAN2" = lan2 ] || { name_port "$LAN2" lan2; NEED_REBOOT=1; }
+  for i in "${!PORTS[@]}"; do
+    [ "${PORTS[$i]}" = "${TARGET[$i]}" ] || { name_port "${PORTS[$i]}" "${TARGET[$i]}"; NEED_REBOOT=1; }
+  done
 
   # Starting files; the WebUI rewrites them when the network is changed there.
   # ClientIdentifier=mac: the DHCP server sees the same client as before, so the address stays.
@@ -425,8 +460,13 @@ RouteMetric=$3
 RouteMetric=$3
 EOF
   }
-  [ -e /etc/systemd/network/20-lan1.network ] || port_net 20-lan1.network lan1 100 "Port 1: primary network (default route preferred)"
-  [ -e /etc/systemd/network/21-lan2.network ] || port_net 21-lan2.network lan2 200 "Port 2: second, independent network (default route only as fallback)"
+  # lanN: file <19+N>-lanN.network, route metric N*100 (lan1 is the preferred default route), as the WebUI writes them
+  for t in "${TARGET[@]}"; do
+    [[ "$t" =~ ^lan([1-8])$ ]] || continue
+    k=${BASH_REMATCH[1]}
+    [ -e "/etc/systemd/network/$((19 + k))-$t.network" ] ||
+      port_net "$((19 + k))-$t.network" "$t" $((100 * k)) "Port $k$([ "$k" = 1 ] && echo ': primary network (default route preferred)')"
+  done
   put /etc/systemd/network/90-usb-ethernet.network <<'EOF'
 # USB Ethernet adapters (fallback)
 [Match]
@@ -463,23 +503,27 @@ EOF
   # cloud-init (Raspberry Pi Imager settings) must not write a network setup again
   [ -d /etc/cloud/cloud.cfg.d ] && put /etc/cloud/cloud.cfg.d/99-pke-no-network.cfg <<<"network: {config: disabled}"
 
-  # Way back: if lan1 has no address 3 minutes after the reboot, the old setup returns.
+  # Way back: if the port of this connection ($GUARD_IF) has no address 3 minutes after the reboot,
+  # the old setup returns.
+  echo "$GUARD_IF" >"$STATE/guard-if"
   put /usr/local/sbin/pke-net-guard 0755 <<'EOF'
 #!/bin/sh
 # One-shot after pke-node-setup.sh switched the network to systemd-networkd: keeps the new setup
-# when lan1 (the renamed on-board port) gets an address, otherwise restores the old one and reboots.
+# when the port the setup ran over (renamed, usually lan1) gets an address, otherwise restores the
+# old one and reboots.
 STATE=/var/lib/pke-node-setup BACKUP=/var/backups/pke-node-setup
+IF=$(cat "$STATE/guard-if" 2>/dev/null || echo lan1)
 i=0
 while [ $i -lt 36 ]; do
-  if [ -e /sys/class/net/lan1 ] && ip -4 -o addr show dev lan1 scope global | grep -q inet; then
+  if [ -e "/sys/class/net/$IF" ] && ip -4 -o addr show dev "$IF" scope global | grep -q inet; then
     rm -f "$STATE/net-guard"; mv -f "$STATE/old-units" "$STATE/old-units.done"; systemctl disable pke-net-guard.service
-    logger -t pke-net-guard "lan1 has an address: the new network setup stays"
+    logger -t pke-net-guard "$IF has an address: the new network setup stays"
     exit 0
   fi
   sleep 5; i=$((i + 1))
 done
-logger -t pke-net-guard "lan1 missing or without an address after 3 minutes: restoring the previous network setup"
-rm -f /etc/systemd/network/10-pke-lan1.link /etc/systemd/network/10-pke-lan2.link
+logger -t pke-net-guard "$IF missing or without an address after 3 minutes: restoring the previous network setup"
+rm -f /etc/systemd/network/10-pke-lan*.link
 [ -d "$BACKUP/netplan" ] && cp -a "$BACKUP/netplan/." /etc/netplan/
 systemctl disable systemd-networkd.service systemd-networkd.socket
 while read -r u; do systemctl enable "$u"; done <"$STATE/old-units"
@@ -523,11 +567,11 @@ say "Done"
 echo "WebUI:  https://$host.local:9090  (or https://<address>:9090), login with your user: $ADMINS"
 echo "Log:    $LOG"
 if [ "$NEED_REBOOT" = 1 ]; then
-  echo "After the reboot the ports are lan1${LAN2:+ and lan2}, managed in the WebUI. If lan1 has no address"
-  echo "within 3 minutes, the previous network setup is restored and the node reboots once more."
+  echo "After the reboot the ports are $(port_map), managed in the WebUI. If $GUARD_IF has no"
+  echo "address within 3 minutes, the previous network setup is restored and the node reboots once more."
   if [ "$REBOOT" = 1 ]; then
     booted && systemctl reboot
-  elif [ "$YES" != 1 ] && [ -r /dev/tty ]; then
+  elif [ "$YES" != 1 ] && { : </dev/tty; } 2>/dev/null; then
     read -rp "Reboot now? [Y/n] " a </dev/tty
     case "$a" in n|N|no) echo "Reboot later: sudo reboot" ;; *) booted && systemctl reboot ;; esac
   else

@@ -30,12 +30,14 @@ It shows what it will do and asks first, then:
 4. installs apps only when named with `--apps`, otherwise use the Apps page;
 5. sets up the board: I2C (OLED), and USB host mode on a CM4;
 6. hands the network from NetworkManager to systemd-networkd and -resolved (DNS,
-   mDNS for `<hostname>.local`): the on-board port
-   becomes `lan1`, the second wired port (the CM4 router board's RTL8111E) `lan2`,
-   as on the Enzo, so the WebUI's network, VLAN, switch-mode and firewall pages
-   work unchanged (switch mode is a software bridge here). Then it reboots. If no
-   port gets an address within 3 minutes, the previous network setup is restored
-   and the Pi reboots once more. The WebUI keeps the DHCP client identity
+   mDNS for `<hostname>.local`) and names the wired ports `lan1` ... `lanN` (up
+   to 8): the on-board port is `lan1`, as on the Enzo, then PCIe ports (the CM4
+   router board's RTL8111E), then USB adapters, each by its position, so the names
+   stay put. The WebUI shows every port with its own address, VLANs and firewall
+   zone; switch mode bridges all of them in software. One port with VLANs works
+   as well. Then it reboots. If the port you are connected through has no address
+   within 3 minutes, the previous network setup is restored and the Pi reboots
+   once more. The WebUI keeps the DHCP client identity
    NetworkManager used (the MAC), so the Pi keeps its address.
 
 Running it again is safe; a log is kept in `/var/log/pke-node-setup.log`.

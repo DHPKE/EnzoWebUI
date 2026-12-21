@@ -366,9 +366,13 @@ async function viewNetwork(main) {
   cfg.bridge = cfg.bridge && cfg.bridge.mode ? cfg.bridge : { mode: "dhcp" };
   const live = Object.fromEntries(d.interfaces.map((i) => [i.name, i]));
   const admin = isAdmin() && !d.managedBy;
+  // lan1 ... lanN (the Enzo: the two ports of its switch chip)
+  const ports = d.ports && d.ports.length ? d.ports : ["lan1", "lan2"];
+  const portList = ports.length === 2 ? ports.join(" and ") : ports.slice(0, -1).join(", ") + " and " + ports[ports.length - 1];
+  if (ports.length < 2) cfg.mode = "separate";
   const linkBadge = (l) => h("span.badge." + (l.state === "UP" ? "ok" : "bad"), l.state === "UP" ? (l.speed || "?") + " Mbit/s" : "no link");
 
-  // one tagged VLAN of interface `base` (lan1, lan2 or br0); pc holds the list
+  // one tagged VLAN of interface `base` (a port or br0); pc holds the list
   const vlanCard = (base, pc, v, redraw) => {
     const ifname = `${base}.${v.id}`;
     const idInput = h("input", { type: "number", min: 1, max: 4094, value: v.id, disabled: !admin, class: "narrow",
@@ -413,37 +417,43 @@ async function viewNetwork(main) {
   };
 
   const switchCard = () => {
-    const br = live.br0 || {}, l1 = live.lan1 || {}, l2 = live.lan2 || {};
-    return ifaceCard("br0", cfg.bridge, "Switch: lan1 + lan2", h("div.row", h("span.muted.small", "lan1"), linkBadge(l1), h("span.muted.small", "lan2"), linkBadge(l2)),
+    const br = live.br0 || {}, l1 = live[ports[0]] || {};
+    return ifaceCard("br0", cfg.bridge, "Switch: " + ports.join(" + "),
+      h("div.row", ...ports.flatMap((p) => [h("span.muted.small", p), linkBadge(live[p] || {})])),
       [h("dt", "Interface"), h("dd.mono", "br0"),
         h("dt", "MAC address"), h("dd.mono", br.mac || l1.mac || "–"),
         h("dt", "Address now"), h("dd", live.br0 ? liveAddrs(br) : "br0 is created when you apply")],
-      "VLAN-tagged traffic passes between lan1 and lan2 unchanged (the switch chip cannot filter VLANs). " +
-      "The VLANs listed here are interfaces of the Enzo itself, each with its own address.");
+      "VLAN-tagged traffic passes between " + portList + " unchanged" +
+      (d.switchChip ? " (the switch chip cannot filter VLANs). " : ". ") +
+      "The VLANs listed here are interfaces of this device itself, each with its own address.");
   };
 
   const modeHelp = {
-    separate: "lan1 and lan2 are two network interfaces: each has its own address, VLANs and firewall zone, and nothing passes between them.",
-    switch: "lan1 and lan2 work as a switch: devices on both ports are in the same network, and the Enzo has one address (br0). " +
-      "Connect only one port to your network and daisy-chain a device on the other: connecting both ports to two different " +
+    separate: ports.length < 2
+      ? ports[0] + " is the only port. Each VLAN on it is a network interface of its own, with its own address and firewall zone."
+      : portList + " are separate network interfaces: each has its own address, VLANs and firewall zone, and nothing passes between them.",
+    switch: portList + " work as a switch: devices on all ports are in the same network, and this device has one address (br0)" +
+      (d.switchChip ? "" : "; the switching is done in software") + ". " +
+      "Connect only one port to your network and daisy-chain devices on the others: connecting two ports to two different " +
       "networks joins those networks. Loop protection (STP) is on. Your settings for the separate ports are kept for switching back.",
   };
   const help = h("div.muted.small");
   const body = h("div");
   const draw = () => {
     help.textContent = modeHelp[cfg.mode];
-    fill(body, cfg.mode === "switch" ? h("div.grid.wide", switchCard()) : h("div.grid.wide", portCard("lan1"), portCard("lan2")));
+    fill(body, cfg.mode === "switch" ? h("div.grid.wide", switchCard()) : h("div.grid.wide", ...ports.map(portCard)));
   };
   const modeCard = h("div.card.stack",
     h("div.row.spread", h("h2", "Port mode"),
-      segmented([["separate", "Separate ports"], ["switch", "Switch"]], () => cfg.mode, (m) => { cfg.mode = m; draw(); }, !admin)),
+      ports.length < 2 ? null :
+        segmented([["separate", "Separate ports"], ["switch", "Switch"]], () => cfg.mode, (m) => { cfg.mode = m; draw(); }, !admin)),
     help);
   draw();
 
   const apply = async () => {
     const modeChange = cfg.mode !== (d.config.mode || "separate");
     const ok = await confirmBox("Apply network settings?",
-      (modeChange ? "Changing the port mode briefly interrupts both ports, and the Enzo may get a new address from DHCP. " +
+      (modeChange ? "Changing the port mode briefly interrupts all ports, and this device may get a new address from DHCP. " +
         "Find it again as " + d.mdnsName + ".\n\n" : "") +
       "If you can no longer reach this page afterwards, the previous settings are restored automatically after 2 minutes. " +
       "If you changed the address you are connected to, open the new address and confirm there.", "Apply");
@@ -451,7 +461,9 @@ async function viewNetwork(main) {
   };
 
   fill(main,
-    header("Network", "Two ports on the built-in switch, 10/100 Mbit/s each. In separate mode lan1 is the preferred route.",
+    header("Network", (d.switchChip ? "Two ports on the built-in switch, 10/100 Mbit/s each." :
+      ports.length + (ports.length === 1 ? " Ethernet port." : " Ethernet ports.")) +
+      (ports.length > 1 ? " In separate mode " + ports[0] + " is the preferred route." : ""),
       h("span.badge.plain", { title: "Answered by mDNS on every interface with an address. Without DHCP an interface takes a 169.254.x.x address, so this name works on a direct cable too." },
         "Find it as " + d.mdnsName)),
     readOnlyNote(),

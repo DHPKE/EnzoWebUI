@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,22 +17,56 @@ import (
 	"time"
 )
 
-// The two switch ports. Metrics make lan1 the preferred default route; VLANs
-// on a port get the port's metric + 10.
+// The Ethernet ports lan1, lan2, ... lanN: on the Enzo the two ports of its switch chip, on a Raspberry Pi
+// the ports pke-node-setup.sh named. Metrics make lan1 the preferred default route (lanN: N*100); VLANs on
+// a port get the port's metric + 10.
 type portDef struct {
 	Name   string
 	File   string
 	Metric int
 }
 
-var ports = []portDef{
-	{"lan1", "20-lan1.network", 100},
-	{"lan2", "21-lan2.network", 200},
+const maxPorts = 8
+
+var ports = detectPorts("/sys/class/net", isEnzo())
+
+func portNumber(n int) portDef {
+	return portDef{fmt.Sprintf("lan%d", n), fmt.Sprintf("%d-lan%d.network", 19+n, n), 100 * n}
 }
 
-// Switch mode: lan1 and lan2 become ports of one bridge, so the KSZ8873 switches between them and the
-// Enzo has one interface. The chip cannot filter VLANs (the driver refuses it), so the bridge passes tagged
-// frames between the ports unchanged; VLANs configured in switch mode are interfaces of the Enzo on br0.
+// detectPorts lists the lanN interfaces that exist. The Enzo always has lan1 and lan2 (they may still be
+// coming up when the WebUI starts), and so does a system without any (a test machine).
+func detectPorts(sysNet string, enzo bool) []portDef {
+	var out []portDef
+	for n := 1; n <= maxPorts && !enzo; n++ {
+		if _, err := os.Stat(filepath.Join(sysNet, fmt.Sprintf("lan%d", n))); err == nil {
+			out = append(out, portNumber(n))
+		}
+	}
+	if len(out) == 0 {
+		out = []portDef{portNumber(1), portNumber(2)}
+	}
+	return out
+}
+
+// isEnzo: the AMX Enzo (i.MX6Q with a KSZ8873 switch chip), as opposed to a Raspberry Pi or other board.
+func isEnzo() bool {
+	b, _ := os.ReadFile("/proc/device-tree/compatible")
+	return bytes.Contains(b, []byte("enzo"))
+}
+
+func portNames() []string {
+	out := make([]string, len(ports))
+	for i, p := range ports {
+		out[i] = p.Name
+	}
+	return out
+}
+
+// Switch mode: all ports become ports of one bridge, br0, and the device has one interface. On the Enzo the
+// KSZ8873 switches between them; it cannot filter VLANs (the driver refuses it), so the bridge passes tagged
+// frames between the ports unchanged. Elsewhere the bridge is software. VLANs configured in switch mode are
+// interfaces of the device on br0.
 const (
 	bridgeName        = "br0"
 	bridgeMetric      = 100
@@ -70,7 +105,7 @@ type PortCfg struct {
 }
 
 type NetCfg struct {
-	Mode   string             `json:"mode"`   // "separate" (two interfaces) or "switch" (both ports in br0)
+	Mode   string             `json:"mode"`   // "separate" (one interface per port) or "switch" (all ports in br0)
 	Ports  map[string]PortCfg `json:"ports"`  // kept in switch mode too, so switching back restores them
 	Bridge PortCfg            `json:"bridge"` // br0, used in switch mode
 }
@@ -311,6 +346,9 @@ func validateNet(req NetCfg) (NetCfg, error) {
 	switch req.Mode {
 	case "", "separate":
 	case "switch":
+		if len(ports) < 2 {
+			return next, fmt.Errorf("switch mode needs at least two ports")
+		}
 		next.Mode = "switch"
 	default:
 		return next, fmt.Errorf("unknown port mode %q", req.Mode)
@@ -427,7 +465,7 @@ func renderBridgeNetdev(mac string) string {
 	return b.String()
 }
 
-// renderBridgePort: lan1/lan2 in switch mode carry no address of their own.
+// renderBridgePort: the ports in switch mode carry no address of their own.
 func renderBridgePort(name string) string {
 	return fmt.Sprintf("%s[Match]\nName=%s\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nBridge=%s\nLinkLocalAddressing=no\nIPv6AcceptRA=no\n",
 		managedHeader, name, bridgeName)
@@ -493,7 +531,7 @@ func writeFileAtomic(path string, data []byte) error {
 	return os.Rename(tmp, path)
 }
 
-// isPortFile: the files of lan1 and lan2 always exist; the others (VLANs, br0) come and go.
+// isPortFile: the files of the ports always exist; the others (VLANs, br0) come and go.
 func isPortFile(file string) bool {
 	return slices.ContainsFunc(ports, func(p portDef) bool { return p.File == file })
 }
@@ -658,7 +696,8 @@ func (s *server) handleNetworkGet(w http.ResponseWriter, _ *http.Request, _ *ses
 	m.mu.Unlock()
 	host, _ := os.Hostname()
 	writeJSON(w, http.StatusOK, map[string]any{"config": cfg, "pending": s.pendingSeconds(), "interfaces": interfaces(),
-		"managedBy": externalManager(), "mdnsName": strings.ToLower(host) + ".local"})
+		"managedBy": externalManager(), "mdnsName": strings.ToLower(host) + ".local",
+		"ports": portNames(), "switchChip": isEnzo()})
 }
 
 func (s *server) handleNetworkApply(w http.ResponseWriter, r *http.Request, _ *session) {
@@ -715,7 +754,7 @@ func (s *server) modeChangeLocksOut(r *http.Request, next NetCfg) string {
 }
 
 // lockoutAfterModeChange: after a mode change the client arrives on br0 (br0.N) instead of lanX (lanX.N), or
-// on lan1/lan2 instead of br0. It returns why that would be blocked, or "".
+// on one of the ports instead of br0. It returns why that would be blocked, or "".
 func lockoutAfterModeChange(fw FwCfg, in string, wasSwitched, nowSwitched bool) string {
 	if wasSwitched == nowSwitched || !fw.Enabled || in == "" {
 		return ""
@@ -728,7 +767,9 @@ func lockoutAfterModeChange(fw FwCfg, in string, wasSwitched, nowSwitched bool) 
 	if nowSwitched {
 		after = []string{bridgeName + vlan}
 	} else if port == bridgeName {
-		after = []string{"lan1" + vlan, "lan2" + vlan}
+		for _, p := range ports {
+			after = append(after, p.Name+vlan)
+		}
 	}
 	for _, a := range after {
 		if !fw.zoneFor(a).allows("webui") {
