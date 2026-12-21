@@ -1,4 +1,4 @@
-# PKE node WebUI: test, build for the Enzo (32-bit ARM) and the Raspberry Pi (64-bit ARM) and
+# PKE node WebUI: test, build for 32-bit and 64-bit ARM and
 # publish a release on every push to main. Devices update from the latest release
 # (System > Updates in the WebUI): enzo-webui-armv7 / enzo-webui-arm64, VERSION and SHA256SUMS.
 # A Raspberry Pi is set up with pke-node-setup.sh from the same release.
@@ -30,7 +30,7 @@ jobs:
       - run: go test ./...
       - name: Check the setup script
         run: bash -n installer/pke-node-setup.sh && shellcheck -S warning installer/pke-node-setup.sh
-      - name: Build for armv7 (Enzo) and arm64 (Raspberry Pi)
+      - name: Build for armv7 and arm64
         run: |
           version="r${{ github.run_number }}-$(echo ${{ github.sha }} | cut -c1-7)"
           mkdir dist
@@ -64,5 +64,5 @@ jobs:
       - name: Publish
         run: |
           gh release create "r${{ github.run_number }}" dist/* --target "$GITHUB_SHA" --latest \
-            --title "Enzo WebUI $(cat dist/VERSION)" \
-            --notes "Built from $GITHUB_SHA. Enzos install it from the WebUI: System > Updates > Update WebUI."
+            --title "PKE Node WebUI $(cat dist/VERSION)" \
+            --notes "Built from $GITHUB_SHA. Devices install it from the WebUI: System > Updates > Update WebUI."
