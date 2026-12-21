@@ -209,7 +209,7 @@ function drawSideStatus(s) {
 // the device name in the sidebar and the browser tab
 function setBrand(host) {
   $("#brand-host").textContent = host;
-  document.title = host + " – Enzo";
+  document.title = host + " – PKE Node";
 }
 
 // ---------- app submenu: the web interfaces of the installed apps ----------
@@ -366,7 +366,7 @@ async function viewNetwork(main) {
   cfg.bridge = cfg.bridge && cfg.bridge.mode ? cfg.bridge : { mode: "dhcp" };
   const live = Object.fromEntries(d.interfaces.map((i) => [i.name, i]));
   const admin = isAdmin() && !d.managedBy;
-  // lan1 ... lanN (the Enzo: the two ports of its switch chip)
+  // lan1 ... lanN
   const ports = d.ports && d.ports.length ? d.ports : ["lan1", "lan2"];
   const portList = ports.length === 2 ? ports.join(" and ") : ports.slice(0, -1).join(", ") + " and " + ports[ports.length - 1];
   if (ports.length < 2) cfg.mode = "separate";
@@ -423,8 +423,7 @@ async function viewNetwork(main) {
       [h("dt", "Interface"), h("dd.mono", "br0"),
         h("dt", "MAC address"), h("dd.mono", br.mac || l1.mac || "–"),
         h("dt", "Address now"), h("dd", live.br0 ? liveAddrs(br) : "br0 is created when you apply")],
-      "VLAN-tagged traffic passes between " + portList + " unchanged" +
-      (d.switchChip ? " (the switch chip cannot filter VLANs). " : ". ") +
+      "VLAN-tagged traffic passes between " + portList + " unchanged. " +
       "The VLANs listed here are interfaces of this device itself, each with its own address.");
   };
 
@@ -432,8 +431,7 @@ async function viewNetwork(main) {
     separate: ports.length < 2
       ? ports[0] + " is the only port. Each VLAN on it is a network interface of its own, with its own address and firewall zone."
       : portList + " are separate network interfaces: each has its own address, VLANs and firewall zone, and nothing passes between them.",
-    switch: portList + " work as a switch: devices on all ports are in the same network, and this device has one address (br0)" +
-      (d.switchChip ? "" : "; the switching is done in software") + ". " +
+    switch: portList + " work as a switch: devices on all ports are in the same network, and this device has one address (br0). " +
       "Connect only one port to your network and daisy-chain devices on the others: connecting two ports to two different " +
       "networks joins those networks. Loop protection (STP) is on. Your settings for the separate ports are kept for switching back.",
   };
@@ -461,8 +459,7 @@ async function viewNetwork(main) {
   };
 
   fill(main,
-    header("Network", (d.switchChip ? "Two ports on the built-in switch, 10/100 Mbit/s each." :
-      ports.length + (ports.length === 1 ? " Ethernet port." : " Ethernet ports.")) +
+    header("Network", ports.length + (ports.length === 1 ? " Ethernet port." : " Ethernet ports.") +
       (ports.length > 1 ? " In separate mode " + ports[0] + " is the preferred route." : ""),
       h("span.badge.plain", { title: "Answered by mDNS on every interface with an address. Without DHCP an interface takes a 169.254.x.x address, so this name works on a direct cable too." },
         "Find it as " + d.mdnsName)),
@@ -946,7 +943,7 @@ async function viewSystem(main) {
         h("p.muted.small", checkedText(up.checked) + ". Apps are updated on the Apps page."),
         up.errors.map((e) => h("p.small.warn-text", e)),
         h("dl.kv",
-          h("dt", "Enzo WebUI"), h("dd", up.webui.latest ? versionText(up.webui) : up.webui.current,
+          h("dt", "WebUI"), h("dd", up.webui.latest ? versionText(up.webui) : up.webui.current,
             h("div.muted.small", "from github.com/" + u.repo)),
           h("dt", "Debian"), h("dd", up.checked.startsWith("0001-") ? "–"
             : up.system.length ? `${up.system.length} package${up.system.length === 1 ? "" : "s"} can be upgraded` : "up to date",
@@ -960,7 +957,7 @@ async function viewSystem(main) {
           up.webui.available ? h("button.primary", { onclick: async () => {
             if (await confirmBox("Update the WebUI?", `Version ${up.webui.latest} is downloaded from github.com/${u.repo}, checked against its SHA-256 ` +
               "checksums and installed. The WebUI restarts; if the new version does not start, the previous one comes back by itself.", "Update")) {
-              if (await runUpdates("webui", "Updating the Enzo WebUI")) reloadAfterRestart();
+              if (await runUpdates("webui", "Updating the WebUI")) reloadAfterRestart();
             }
           } }, "Update WebUI") : null) : null),
       h("div.card.stack",

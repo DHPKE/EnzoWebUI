@@ -17,8 +17,8 @@ var manageableGroups = []string{"sudo", "dialout", "audio", "video", "i2c", "plu
 
 var groupInfo = map[string]string{
 	"sudo":    "administrator (can use sudo and change settings here)",
-	"dialout": "serial ports (RS-232 /dev/ttymxc1)",
-	"audio":   "sound card (3.5 mm jack, HDMI audio)",
+	"dialout": "serial ports",
+	"audio":   "sound cards (also HDMI audio)",
 	"video":   "GPU, video codec and display",
 	"i2c":     "I2C buses",
 	"plugdev": "removable devices",

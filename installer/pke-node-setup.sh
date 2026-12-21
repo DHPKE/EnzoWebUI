@@ -7,7 +7,7 @@
 #   4. installs apps, only those named with --apps (otherwise on demand on the Apps page)
 #   5. sets up the board (Raspberry Pi CM4: USB host, I2C for the OLED)
 #   6. hands the network to systemd-networkd and names the wired ports lan1 ... lanN (the
-#      on-board port is lan1, as on the Enzo; then PCIe ports, then USB adapters), then
+#      on-board port is lan1, then PCIe ports, then USB adapters), then
 #      reboots. If the port you are connected through has no address after the reboot, the
 #      old network setup is put back and the device reboots once more.
 #

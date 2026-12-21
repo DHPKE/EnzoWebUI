@@ -16,7 +16,7 @@ import (
 	"sync"
 )
 
-// The firewall filters traffic *to* the Enzo, per interface (port, VLAN, or
+// The firewall filters traffic *to* this device, per interface (port, VLAN, or
 // "everything else" such as tailscale0 or a USB adapter). It never filters
 // outgoing traffic, so downloads and installs keep working. Rules live in one
 // nftables table that is replaced atomically and loaded at boot by
@@ -43,7 +43,7 @@ type fwService struct {
 // Services offered in the UI. Ports must stay plain numbers or ranges: they
 // are written into the ruleset as they are.
 var fwServices = []fwService{
-	{ID: "webui", Label: "Enzo WebUI", TCP: []string{"9090"}},
+	{ID: "webui", Label: "WebUI", TCP: []string{"9090"}},
 	{ID: "ssh", Label: "SSH", TCP: []string{"22"}},
 	{ID: "ping", Label: "Ping", Ping: true},
 	{ID: "mdns", Label: "mDNS (.local names)", UDP: []string{"5353"}},
@@ -389,7 +389,7 @@ func (s *server) handleFirewallApply(w http.ResponseWriter, r *http.Request, _ *
 	}
 	if req.Enabled {
 		if in := ingressInterface(clientIP(r)); in != "" && !req.zoneFor(in).allows("webui") {
-			fail(w, http.StatusBadRequest, "This would lock you out: allow the Enzo WebUI on "+in+", the interface you are connected through.")
+			fail(w, http.StatusBadRequest, "This would lock you out: allow the WebUI on "+in+", the interface you are connected through.")
 			return
 		}
 	}

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -17,8 +16,7 @@ import (
 	"time"
 )
 
-// The Ethernet ports lan1, lan2, ... lanN: on the Enzo the two ports of its switch chip, on a Raspberry Pi
-// the ports pke-node-setup.sh named. Metrics make lan1 the preferred default route (lanN: N*100); VLANs on
+// The Ethernet ports lan1, lan2, ... lanN, as the system (or pke-node-setup.sh) named them. Metrics make lan1 the preferred default route (lanN: N*100); VLANs on
 // a port get the port's metric + 10.
 type portDef struct {
 	Name   string
@@ -28,31 +26,29 @@ type portDef struct {
 
 const maxPorts = 8
 
-var ports = detectPorts("/sys/class/net", isEnzo())
+var ports = detectPorts("/sys/class/net", networkdDir)
 
 func portNumber(n int) portDef {
 	return portDef{fmt.Sprintf("lan%d", n), fmt.Sprintf("%d-lan%d.network", 19+n, n), 100 * n}
 }
 
-// detectPorts lists the lanN interfaces that exist. The Enzo always has lan1 and lan2 (they may still be
-// coming up when the WebUI starts), and so does a system without any (a test machine).
-func detectPorts(sysNet string, enzo bool) []portDef {
+// detectPorts lists the ports lanN that exist or have a configuration file: a port still coming up when the
+// WebUI starts, or a USB adapter unplugged for now, keeps its settings. A system without any (a test
+// machine) gets lan1 and lan2.
+func detectPorts(sysNet, netDir string) []portDef {
 	var out []portDef
-	for n := 1; n <= maxPorts && !enzo; n++ {
-		if _, err := os.Stat(filepath.Join(sysNet, fmt.Sprintf("lan%d", n))); err == nil {
-			out = append(out, portNumber(n))
+	for n := 1; n <= maxPorts; n++ {
+		p := portNumber(n)
+		_, errIf := os.Stat(filepath.Join(sysNet, p.Name))
+		_, errFile := os.Stat(filepath.Join(netDir, p.File))
+		if errIf == nil || errFile == nil {
+			out = append(out, p)
 		}
 	}
 	if len(out) == 0 {
 		out = []portDef{portNumber(1), portNumber(2)}
 	}
 	return out
-}
-
-// isEnzo: the AMX Enzo (i.MX6Q with a KSZ8873 switch chip), as opposed to a Raspberry Pi or other board.
-func isEnzo() bool {
-	b, _ := os.ReadFile("/proc/device-tree/compatible")
-	return bytes.Contains(b, []byte("enzo"))
 }
 
 func portNames() []string {
@@ -63,10 +59,9 @@ func portNames() []string {
 	return out
 }
 
-// Switch mode: all ports become ports of one bridge, br0, and the device has one interface. On the Enzo the
-// KSZ8873 switches between them; it cannot filter VLANs (the driver refuses it), so the bridge passes tagged
-// frames between the ports unchanged. Elsewhere the bridge is software. VLANs configured in switch mode are
-// interfaces of the device on br0.
+// Switch mode: all ports become ports of one bridge, br0, and the device has one interface. The bridge does
+// not filter VLANs, so it passes tagged frames between the ports unchanged. VLANs configured in switch mode
+// are interfaces of the device on br0. Separate mode takes the ports out of the bridge again.
 const (
 	bridgeName        = "br0"
 	bridgeMetric      = 100
@@ -403,7 +398,7 @@ func checkOverlap(c NetCfg) error {
 
 // dhcpClientID is the DHCPv4 client identifier ("mac"), set with -dhcp-client-id; empty keeps
 // networkd's default (DUID). The Raspberry Pi setup sets "mac", so the address it had before
-// the switch from NetworkManager stays; the Enzo keeps the default.
+// the switch from NetworkManager stays.
 var dhcpClientID string
 
 func renderNetwork(name string, metric int, c IfCfg, vlans []string, isVLAN bool) string {
@@ -451,9 +446,9 @@ func renderVLANNetdev(name string, id int) string {
 	return fmt.Sprintf("%s[NetDev]\nName=%s\nKind=vlan\n\n[VLAN]\nId=%d\n", managedHeader, name, id)
 }
 
-// renderBridgeNetdev: br0 keeps lan1's MAC, so a DHCP server that knew lan1 recognises the Enzo. STP guards
-// against a loop when both ports reach the same network. Multicast snooping is off: the KSZ8873 has too few
-// table entries for it (ENOSPC), and flooding multicast to both ports is what AV multicast needs anyway.
+// renderBridgeNetdev: br0 keeps lan1's MAC, so a DHCP server that knew lan1 recognises the device. STP guards
+// against a loop when two ports reach the same network. Multicast snooping is off: multicast goes to every
+// port, which is what AV multicast needs (networks often have no IGMP querier).
 func renderBridgeNetdev(mac string) string {
 	var b strings.Builder
 	b.WriteString(managedHeader)
@@ -697,7 +692,7 @@ func (s *server) handleNetworkGet(w http.ResponseWriter, _ *http.Request, _ *ses
 	host, _ := os.Hostname()
 	writeJSON(w, http.StatusOK, map[string]any{"config": cfg, "pending": s.pendingSeconds(), "interfaces": interfaces(),
 		"managedBy": externalManager(), "mdnsName": strings.ToLower(host) + ".local",
-		"ports": portNames(), "switchChip": isEnzo()})
+		"ports": portNames()})
 }
 
 func (s *server) handleNetworkApply(w http.ResponseWriter, r *http.Request, _ *session) {
@@ -773,7 +768,7 @@ func lockoutAfterModeChange(fw FwCfg, in string, wasSwitched, nowSwitched bool) 
 	}
 	for _, a := range after {
 		if !fw.zoneFor(a).allows("webui") {
-			return "This would lock you out: the firewall does not allow the Enzo WebUI on " + a +
+			return "This would lock you out: the firewall does not allow the WebUI on " + a +
 				", the interface you would be connected through. Allow it on the Firewall page first."
 		}
 	}

@@ -36,7 +36,7 @@ type appAction struct {
 	script string
 }
 
-// resources: estimates for the Enzo (i.MX6Q, 2 GB RAM, 16 GB SD card)
+// resources: estimates, measured on a 2 GB quad-core ARM board
 type resources struct {
 	RAM  string `json:"ram"`
 	Disk string `json:"disk"`
@@ -64,7 +64,6 @@ type app struct {
 	install     string
 	remove      string
 	arches      []string // Go architectures (arm, arm64) it is built for; empty: all
-	enzoNote    string   // added to Note on the Enzo only (its hardware)
 }
 
 // common shell prelude for every script
@@ -294,9 +293,8 @@ step "Password for 'admin' set."`}},
 		ID: "iperf3", Name: "iPerf3", Available: true,
 		Description: "Network throughput test: a server other devices can measure against, and a client to test against another iPerf3 server.",
 		Ports:       []string{"5201/tcp", "5201/udp"}, Res: resources{RAM: "2-5 MB", Disk: "about 1 MB", CPU: "0 % idle, one core during a test"},
-		Note:     "The server runs only while it is started.",
-		enzoNote: "Both switch ports share one 100 Mbit/s link to the processor, so expect up to about 94 Mbit/s.",
-		marker:   []string{"/usr/bin/iperf3"}, service: "iperf3",
+		Note:   "The server runs only while it is started.",
+		marker: []string{"/usr/bin/iperf3"}, service: "iperf3",
 		check:  `aptver iperf3`,
 		update: `upgrade_pkgs iperf3`,
 		install: `echo "iperf3 iperf3/start_daemon boolean false" | debconf-set-selections
@@ -393,12 +391,8 @@ type appView struct {
 }
 
 func init() {
-	enzo := isEnzo()
 	for _, a := range apps {
 		a.Updatable = a.update != ""
-		if enzo && a.enzoNote != "" {
-			a.Note += " " + a.enzoNote
-		}
 		if len(a.arches) > 0 && !slices.Contains(a.arches, runtime.GOARCH) {
 			a.Available = false
 			a.Note = "Not built for this processor (" + runtime.GOARCH + ") yet. " + a.Note

@@ -1,12 +1,25 @@
-# Enzo WebUI
+# PKE Node WebUI
 
 The web interface of PKE nodes running Debian 13: network ports and VLANs,
 firewall, users, apps on demand and system settings, on
-`https://<device>:9090`. One Go binary with the pages built in. It runs on
+`https://<device>:9090`. One Go binary with the pages built in, for 32-bit and
+64-bit ARM. It runs on a Raspberry Pi, for example a CM4 on the 52Pi CM4 Router
+Board, set up with `pke-node-setup.sh` (below), and on the two AMX Enzos, which
+have their own SD card image.
 
-- the AMX Enzo (NMX-MM-1000, 32-bit ARM), which has its own SD card image, and
-- the Raspberry Pi (64-bit ARM), for example a CM4 on the 52Pi CM4 Router Board,
-  set up with `pke-node-setup.sh` (below).
+## Ports: separate or switch
+
+The wired ports are `lan1` ... `lanN`. With two or more ports, **Network → Port
+mode** switches between
+
+- **Separate ports**: each port is its own network interface with its own
+  address, VLANs and firewall zone, and nothing passes between them;
+- **Switch**: all ports join one bridge (`br0`) with one address; devices on any
+  port are in the same network, VLAN-tagged traffic passes through, STP is on.
+
+Switching back takes the ports out of the bridge and restores their own
+settings. Like every network change, it is undone after 2 minutes unless you
+confirm it from the new address.
 
 ## Raspberry Pi: setup script
 
@@ -31,7 +44,7 @@ It shows what it will do and asks first, then:
 5. sets up the board: I2C (OLED), and USB host mode on a CM4;
 6. hands the network from NetworkManager to systemd-networkd and -resolved (DNS,
    mDNS for `<hostname>.local`) and names the wired ports `lan1` ... `lanN` (up
-   to 8): the on-board port is `lan1`, as on the Enzo, then PCIe ports (the CM4
+   to 8): the on-board port is `lan1`, then PCIe ports (the CM4
    router board's RTL8111E), then USB adapters, each by its position, so the names
    stay put. The WebUI shows every port with its own address, VLANs and firewall
    zone; switch mode bridges all of them in software. One port with VLANs works
@@ -41,7 +54,7 @@ It shows what it will do and asks first, then:
    NetworkManager used (the MAC), so the Pi keeps its address.
 
 Running it again is safe; a log is kept in `/var/log/pke-node-setup.log`.
-Apps built only for the Enzo (AvaScan) show as not available on 64-bit ARM.
+Apps built only for 32-bit ARM so far (AvaScan) show as not available on 64-bit ARM.
 
 Login uses the device's Linux accounts; only members of the `sudo` group can
 change anything.
@@ -50,7 +63,7 @@ change anything.
 
 Every push to `main` is tested, built for 32-bit and 64-bit ARM and published
 as a release (`enzo-webui-armv7`, `enzo-webui-arm64`, `pke-node-setup.sh`,
-`VERSION`, `SHA256SUMS`). Each device fetches the build for its processor. On the Enzo:
+`VERSION`, `SHA256SUMS`). Each device fetches the build for its processor:
 **System → Updates → Update WebUI**. The device downloads the latest release,
 checks the checksums, swaps the binary and restarts the WebUI; if the new
 version does not answer within about 20 seconds, the previous one is put back.

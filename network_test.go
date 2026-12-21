@@ -258,16 +258,16 @@ func TestDHCPClientID(t *testing.T) {
 	}
 }
 
-// Ports: the lanN that exist (Raspberry Pi), always lan1+lan2 on the Enzo and when there are none.
+// Ports: the lanN that exist or have a configuration file; lan1+lan2 when there are none.
 func TestDetectPorts(t *testing.T) {
-	dir := t.TempDir()
+	dir, netDir := t.TempDir(), t.TempDir()
 	names := func(p []portDef) (s []string) {
 		for _, x := range p {
 			s = append(s, x.Name+" "+x.File+" "+fmt.Sprint(x.Metric))
 		}
 		return
 	}
-	if got := names(detectPorts(dir, false)); !slices.Equal(got, []string{"lan1 20-lan1.network 100", "lan2 21-lan2.network 200"}) {
+	if got := names(detectPorts(dir, netDir)); !slices.Equal(got, []string{"lan1 20-lan1.network 100", "lan2 21-lan2.network 200"}) {
 		t.Errorf("none present: %v", got)
 	}
 	for _, n := range []string{"lan1", "lan3", "eth0", "lan9"} {
@@ -275,11 +275,15 @@ func TestDetectPorts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := names(detectPorts(dir, false)); !slices.Equal(got, []string{"lan1 20-lan1.network 100", "lan3 22-lan3.network 300"}) {
+	if got := names(detectPorts(dir, netDir)); !slices.Equal(got, []string{"lan1 20-lan1.network 100", "lan3 22-lan3.network 300"}) {
 		t.Errorf("lan1+lan3: %v", got)
 	}
-	if got := names(detectPorts(dir, true)); len(got) != 2 || got[1] != "lan2 21-lan2.network 200" {
-		t.Errorf("Enzo: %v", got)
+	// lan2 is not there (yet) but has its settings: it stays
+	if err := os.WriteFile(filepath.Join(netDir, "21-lan2.network"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(detectPorts(dir, netDir)); len(got) != 3 || got[1] != "lan2 21-lan2.network 200" {
+		t.Errorf("configured lan2: %v", got)
 	}
 }
 

@@ -1,4 +1,4 @@
-// enzo-webui: small management web interface for the AMX Enzo running Debian.
+// enzo-webui: small management web interface for a Debian network node (Raspberry Pi, AMX Enzo).
 //
 // One static binary (HTML/JS/CSS embedded), served over HTTPS on port 9090.
 // Login uses the Linux accounts (/etc/shadow); only members of the "sudo"

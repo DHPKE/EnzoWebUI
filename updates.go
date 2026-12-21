@@ -25,8 +25,8 @@ import (
 	"time"
 )
 
-// GitHub repository whose latest release holds the WebUI: enzo-webui-armv7 (Enzo),
-// enzo-webui-arm64 (Raspberry Pi), VERSION and SHA256SUMS. Set with -update-repo.
+// GitHub repository whose latest release holds the WebUI: enzo-webui-armv7 (32-bit ARM),
+// enzo-webui-arm64 (64-bit ARM), VERSION and SHA256SUMS. Set with -update-repo.
 var updateRepo = "DHPKE/EnzoWebUI"
 
 var repoRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$`)
@@ -167,7 +167,7 @@ func checkScript() string {
 		}
 	}
 	b.WriteString("step \"Checking Debian packages\"\n" + systemCheck)
-	b.WriteString("step \"Checking the Enzo WebUI\"\n" + webuiCheck())
+	b.WriteString("step \"Checking the WebUI\"\n" + webuiCheck())
 	b.WriteString("echo @@done\nstep \"Done.\"\n")
 	return b.String()
 }
@@ -204,7 +204,7 @@ base=https://github.com/%[1]s/releases/latest/download
 bin=/usr/local/sbin/enzo-webui
 tmp=$(mktemp -d /var/tmp/enzo-webui-update.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
-step "Downloading the newest Enzo WebUI from github.com/%[1]s"
+step "Downloading the newest WebUI from github.com/%[1]s"
 for f in VERSION SHA256SUMS %[3]s; do
   curl -fsSL --retry 3 --max-time 300 -o "$tmp/$f" "$base/$f"
 done

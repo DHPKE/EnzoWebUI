@@ -121,7 +121,8 @@ func TestUpdateScriptsParse(t *testing.T) {
 	}
 }
 
-// The self-update fetches the release file of this processor; the Enzo's (armv7) name never changes.
+// The self-update fetches the release file of this processor; the armv7 name never changes (installed
+// WebUIs look for it).
 func TestWebuiAsset(t *testing.T) {
 	a := webuiAsset()
 	if runtime.GOARCH == "arm" && a != "enzo-webui-armv7" || runtime.GOARCH != "arm" && a != "enzo-webui-"+runtime.GOARCH {
