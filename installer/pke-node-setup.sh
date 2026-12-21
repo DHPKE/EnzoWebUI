@@ -297,7 +297,12 @@ systemctl enable ssh 2>/dev/null || true
 say "3. Installing the WebUI from github.com/$REPO"
 tmp=$(mktemp -d /var/tmp/pke-node-setup.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
-base=https://github.com/$REPO/releases/latest/download
+# every file from one release (GitHub caches each releases/latest/download link on its own)
+url=$(curl -fsSL --retry 3 --max-time 30 -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest") ||
+  die "github.com/$REPO cannot be reached"
+tag=${url##*/}
+case $tag in '' | *[!A-Za-z0-9._-]* | latest) die "no latest release found at github.com/$REPO" ;; esac
+base=https://github.com/$REPO/releases/download/$tag
 for f in VERSION SHA256SUMS "$ASSET"; do
   curl -fsSL --retry 3 --max-time 300 -o "$tmp/$f" "$base/$f"
 done

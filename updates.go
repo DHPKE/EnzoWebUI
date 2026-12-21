@@ -200,11 +200,16 @@ func webuiAsset() string {
 
 func webuiUpdateScript() string {
 	return fmt.Sprintf(`need curl ca-certificates
-base=https://github.com/%[1]s/releases/latest/download
+# every file from one release: GitHub caches each releases/latest/download link on its own for a
+# while, so right after a new release they can point to different releases
+url=$(curl -fsSL --retry 3 --max-time 30 -o /dev/null -w '%%{url_effective}' https://github.com/%[1]s/releases/latest)
+tag=${url##*/}
+case $tag in ''|*[!A-Za-z0-9._-]*|latest) echo "no latest release found at github.com/%[1]s" >&2; exit 1 ;; esac
+base=https://github.com/%[1]s/releases/download/$tag
 bin=/usr/local/sbin/enzo-webui
 tmp=$(mktemp -d /var/tmp/enzo-webui-update.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
-step "Downloading the newest WebUI from github.com/%[1]s"
+step "Downloading the newest WebUI ($tag) from github.com/%[1]s"
 for f in VERSION SHA256SUMS %[3]s; do
   curl -fsSL --retry 3 --max-time 300 -o "$tmp/$f" "$base/$f"
 done

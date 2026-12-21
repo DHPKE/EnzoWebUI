@@ -90,7 +90,7 @@ func TestUpdateScripts(t *testing.T) {
 		t.Error("check script incomplete")
 	}
 	w := webuiUpdateScript()
-	for _, want := range []string{"sha256sum -c --strict", "-version", "systemd-run", "enzo-webui.prev"} {
+	for _, want := range []string{"sha256sum -c --strict", "-version", "systemd-run", "enzo-webui.prev", "/releases/download/$tag"} {
 		if !strings.Contains(w, want) {
 			t.Errorf("webui update lacks %q", want)
 		}
