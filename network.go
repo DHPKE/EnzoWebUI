@@ -363,6 +363,11 @@ func checkOverlap(c NetCfg) error {
 
 // ---- systemd-networkd files ----
 
+// dhcpClientID is the DHCPv4 client identifier ("mac"), set with -dhcp-client-id; empty keeps
+// networkd's default (DUID). The Raspberry Pi setup sets "mac", so the address it had before
+// the switch from NetworkManager stays; the Enzo keeps the default.
+var dhcpClientID string
+
 func renderNetwork(name string, metric int, c IfCfg, vlans []string, isVLAN bool) string {
 	var b strings.Builder
 	b.WriteString(managedHeader)
@@ -394,7 +399,11 @@ func renderNetwork(name string, metric int, c IfCfg, vlans []string, isVLAN bool
 	default:
 		// a 169.254.x.x address only while no DHCP server answers: with mDNS the device is found on a bare cable too
 		b.WriteString("DHCP=yes\nLinkLocalAddressing=yes\n")
-		fmt.Fprintf(&b, "\n[DHCPv4]\nRouteMetric=%d\n", metric)
+		b.WriteString("\n[DHCPv4]\n")
+		if dhcpClientID != "" {
+			fmt.Fprintf(&b, "ClientIdentifier=%s\n", dhcpClientID)
+		}
+		fmt.Fprintf(&b, "RouteMetric=%d\n", metric)
 	}
 	fmt.Fprintf(&b, "\n[IPv6AcceptRA]\nRouteMetric=%d\n", metric)
 	return b.String()

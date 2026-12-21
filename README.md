@@ -22,19 +22,21 @@ It shows what it will do and asks first, then:
 
 1. slims the OS: no documentation or man pages, no swap file, no unused
    services (Bluetooth too, unless `--keep-bluetooth`);
-2. installs what the node needs: systemd-networkd and -resolved (mDNS), nftables,
-   zram swap, a persistent but capped journal, the hardware watchdog;
+2. installs what the node needs: nftables, zram swap (unless the OS has its own,
+   as Raspberry Pi OS does), a persistent but capped journal, the hardware watchdog;
 3. installs the WebUI from the latest release (checksums verified) and the login
    user (`pkenode` by default; a new user's password is asked for, or taken from
    `PKE_PASS`);
 4. installs apps only when named with `--apps`, otherwise use the Apps page;
 5. sets up the board: I2C (OLED), and USB host mode on a CM4;
-6. hands the network from NetworkManager to systemd-networkd: the on-board port
+6. hands the network from NetworkManager to systemd-networkd and -resolved (DNS,
+   mDNS for `<hostname>.local`): the on-board port
    becomes `lan1`, the second wired port (the CM4 router board's RTL8111E) `lan2`,
    as on the Enzo, so the WebUI's network, VLAN, switch-mode and firewall pages
    work unchanged (switch mode is a software bridge here). Then it reboots. If no
    port gets an address within 3 minutes, the previous network setup is restored
-   and the Pi reboots once more.
+   and the Pi reboots once more. The WebUI keeps the DHCP client identity
+   NetworkManager used (the MAC), so the Pi keeps its address.
 
 Running it again is safe; a log is kept in `/var/log/pke-node-setup.log`.
 Apps built only for the Enzo (AvaScan) show as not available on 64-bit ARM.

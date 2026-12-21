@@ -238,3 +238,19 @@ func TestModeChangeLockout(t *testing.T) {
 		t.Error("back to separate ports: lan1.10/lan2.10 fall into * without the WebUI")
 	}
 }
+
+// -dhcp-client-id mac (Raspberry Pi setup) keeps the DHCP identity; without it nothing changes (Enzo).
+func TestDHCPClientID(t *testing.T) {
+	c := IfCfg{Mode: "dhcp"}
+	if s := renderNetwork("lan1", 100, c, nil, false); strings.Contains(s, "ClientIdentifier") {
+		t.Errorf("default must not set ClientIdentifier:\n%s", s)
+	}
+	dhcpClientID = "mac"
+	defer func() { dhcpClientID = "" }()
+	if s := renderNetwork("lan1", 100, c, nil, false); !strings.Contains(s, "[DHCPv4]\nClientIdentifier=mac\nRouteMetric=100\n") {
+		t.Errorf("ClientIdentifier=mac missing:\n%s", s)
+	}
+	if s := renderNetwork("lan1", 100, IfCfg{Mode: "static", Address: "10.0.0.2/24"}, nil, false); strings.Contains(s, "ClientIdentifier") {
+		t.Errorf("static must not get a client id:\n%s", s)
+	}
+}

@@ -46,6 +46,7 @@ func main() {
 	plain := flag.Bool("insecure-http", false, "serve plain HTTP (development only)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	installApp := flag.String("install-app", "", "install this app (as on the Apps page) in the foreground and exit")
+	flag.StringVar(&dhcpClientID, "dhcp-client-id", "", "DHCPv4 client identifier for the ports: mac, or empty for networkd's default (duid)")
 	flag.StringVar(&updateRepo, "update-repo", updateRepo, "GitHub repository (owner/name) whose releases update this WebUI")
 	flag.Parse()
 	if *showVersion {
@@ -54,6 +55,9 @@ func main() {
 	}
 	if *installApp != "" {
 		os.Exit(installAppCLI(*installApp))
+	}
+	if dhcpClientID != "" && dhcpClientID != "mac" && dhcpClientID != "duid" {
+		log.Fatalf("-dhcp-client-id %q: use mac or duid", dhcpClientID)
 	}
 	if !repoRe.MatchString(updateRepo) {
 		log.Fatalf("-update-repo %q is not owner/name", updateRepo)

@@ -127,6 +127,10 @@ if [ "$NETWORK" = 1 ]; then
     if [ -z "$LAN1" ]; then LAN1=$n; elif [ -z "$LAN2" ]; then LAN2=$n; fi
   done
   [ -n "$LAN1" ] || die "no wired Ethernet port found (use --no-network to keep the current network setup)"
+  if [ "$IS_CM4" = 1 ] && [ -z "$LAN2" ]; then
+    warn "only one wired port found. On the CM4 router board the second one is the RTL8111E (driver r8169):"
+    warn "check 'dmesg | grep -i r8169' (missing firmware: firmware-realtek). Continuing with lan1 only."
+  fi
   if [ "$LAN1" != lan1 ]; then   # not switched over yet
     DEV=$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}')
     if [ -n "$DEV" ] && [ "$DEV" != "$LAN1" ] && [ "$DEV" != "$LAN2" ]; then
@@ -230,7 +234,9 @@ fi
 # ---- 2. dependencies ------------------------------------------------------------------------
 
 say "2. Installing what the node needs"
-need=(curl ca-certificates iproute2 nftables sudo openssh-server systemd-resolved)
+# systemd-resolved comes with the network switch (step 6): installed while NetworkManager
+# runs, it takes over /etc/resolv.conf before NetworkManager feeds it, and downloads would fail
+need=(curl ca-certificates iproute2 nftables sudo openssh-server)
 have chrony || have ntpsec || need+=(systemd-timesyncd)
 # compressed swap in RAM, unless the OS has its own (Raspberry Pi OS: rpi-swap)
 ZRAM=0
@@ -293,7 +299,7 @@ Wants=network.target
 # Runs as root: it edits the network configuration, manages users and
 # installs packages. Login is restricted to Linux accounts; only members of
 # the sudo group may change anything.
-ExecStart=/usr/local/sbin/enzo-webui -listen :9090 -state /var/lib/enzo-webui
+ExecStart=/usr/local/sbin/enzo-webui -listen :9090 -state /var/lib/enzo-webui -dhcp-client-id mac
 StateDirectory=enzo-webui
 StateDirectoryMode=0700
 Restart=always
@@ -325,28 +331,6 @@ ExecStart=/usr/sbin/nft -f /var/lib/enzo-webui/firewall.nft
 [Install]
 WantedBy=sysinit.target
 EOF
-# mDNS: <hostname>.local and the WebUI/SSH announcements (systemd-resolved)
-put /etc/systemd/resolved.conf.d/50-pke-mdns.conf <<'EOF'
-# mDNS: answers <hostname>.local and announces the services in /etc/systemd/dnssd, on links
-# that enable it in their .network file (lan1, lan2, VLANs, USB Ethernet). (pke-node-setup.sh)
-[Resolve]
-MulticastDNS=yes
-EOF
-put /etc/systemd/dnssd/enzo-webui.dnssd <<'EOF'
-# Announces the WebUI over mDNS (DNS-SD)
-[Service]
-Name=%H
-Type=_https._tcp
-Port=9090
-TxtText=path=/
-EOF
-put /etc/systemd/dnssd/ssh.dnssd <<'EOF'
-# Announces SSH over mDNS (DNS-SD)
-[Service]
-Name=%H
-Type=_ssh._tcp
-Port=22
-EOF
 
 if [ "$NEW_USER" = 1 ]; then
   groups=sudo
@@ -372,11 +356,8 @@ if [ -n "$HOSTNAME_NEW" ]; then
   fi
 fi
 systemctl daemon-reload 2>/dev/null || true
-systemctl enable enzo-webui.service enzo-firewall.service systemd-resolved.service
-if booted; then
-  systemctl restart systemd-resolved
-  systemctl restart enzo-webui
-fi
+systemctl enable enzo-webui.service enzo-firewall.service
+booted && systemctl restart enzo-webui
 
 # ---- 4. apps ------------------------------------------------------------------------------
 
@@ -412,6 +393,31 @@ fi
 NEED_REBOOT=0
 if [ "$NETWORK" = 1 ]; then
   say "6. Network: systemd-networkd with lan1${LAN2:+ and lan2}"
+  # DNS and mDNS (<hostname>.local, WebUI/SSH announcements) from systemd-resolved; it takes over
+  # /etc/resolv.conf, so nothing is downloaded after this
+  "${APT[@]}" install --no-install-recommends systemd-resolved
+  systemctl enable systemd-resolved.service
+  put /etc/systemd/resolved.conf.d/50-pke-mdns.conf <<'EOF'
+# mDNS: answers <hostname>.local and announces the services in /etc/systemd/dnssd, on links
+# that enable it in their .network file (lan1, lan2, VLANs, USB Ethernet). (pke-node-setup.sh)
+[Resolve]
+MulticastDNS=yes
+EOF
+  put /etc/systemd/dnssd/enzo-webui.dnssd <<'EOF'
+# Announces the WebUI over mDNS (DNS-SD)
+[Service]
+Name=%H
+Type=_https._tcp
+Port=9090
+TxtText=path=/
+EOF
+  put /etc/systemd/dnssd/ssh.dnssd <<'EOF'
+# Announces SSH over mDNS (DNS-SD)
+[Service]
+Name=%H
+Type=_ssh._tcp
+Port=22
+EOF
   # stable names: the on-board port is lan1, the second wired port lan2 (as the WebUI expects)
   name_port() {   # name_port <current name> <new name>
     local p
@@ -487,22 +493,22 @@ EOF
   # cloud-init (Raspberry Pi Imager settings) must not write a network setup again
   [ -d /etc/cloud/cloud.cfg.d ] && put /etc/cloud/cloud.cfg.d/99-pke-no-network.cfg <<<"network: {config: disabled}"
 
-  # Way back: if no port has an address 3 minutes after the reboot, the old setup returns.
+  # Way back: if lan1 has no address 3 minutes after the reboot, the old setup returns.
   put /usr/local/sbin/pke-net-guard 0755 <<'EOF'
 #!/bin/sh
 # One-shot after pke-node-setup.sh switched the network to systemd-networkd: keeps the new setup
-# when a port gets an address, otherwise restores the old one and reboots.
+# when lan1 (the renamed on-board port) gets an address, otherwise restores the old one and reboots.
 STATE=/var/lib/pke-node-setup BACKUP=/var/backups/pke-node-setup
 i=0
 while [ $i -lt 36 ]; do
-  if ip -4 -o addr show scope global | grep -qv ' lo '; then
+  if [ -e /sys/class/net/lan1 ] && ip -4 -o addr show dev lan1 scope global | grep -q inet; then
     rm -f "$STATE/net-guard"; mv -f "$STATE/old-units" "$STATE/old-units.done"; systemctl disable pke-net-guard.service
-    logger -t pke-net-guard "systemd-networkd has an address: the new network setup stays"
+    logger -t pke-net-guard "lan1 has an address: the new network setup stays"
     exit 0
   fi
   sleep 5; i=$((i + 1))
 done
-logger -t pke-net-guard "no address after 3 minutes: restoring the previous network setup"
+logger -t pke-net-guard "lan1 missing or without an address after 3 minutes: restoring the previous network setup"
 rm -f /etc/systemd/network/10-pke-lan1.link /etc/systemd/network/10-pke-lan2.link
 [ -d "$BACKUP/netplan" ] && cp -a "$BACKUP/netplan/." /etc/netplan/
 systemctl disable systemd-networkd.service systemd-networkd.socket
@@ -547,7 +553,7 @@ say "Done"
 echo "WebUI:  https://$host.local:9090  (or https://<address>:9090), login $NODE_USER"
 echo "Log:    $LOG"
 if [ "$NEED_REBOOT" = 1 ]; then
-  echo "After the reboot the ports are lan1${LAN2:+ and lan2}, managed in the WebUI. If no address comes up"
+  echo "After the reboot the ports are lan1${LAN2:+ and lan2}, managed in the WebUI. If lan1 has no address"
   echo "within 3 minutes, the previous network setup is restored and the node reboots once more."
   if [ "$REBOOT" = 1 ]; then
     booted && systemctl reboot
