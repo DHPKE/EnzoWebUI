@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -210,6 +211,7 @@ func setSessionCookie(w http.ResponseWriter, val string, maxAge int) {
 func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	if d := s.limiter.blocked(ip); d > 0 {
+		log.Printf("login refused from %s: too many failed logins", ip)
 		fail(w, http.StatusTooManyRequests, "Too many failed logins. Try again in "+d.Round(time.Second).String()+".")
 		return
 	}
@@ -222,13 +224,28 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.User = strings.TrimSpace(req.User)
+	if shadowHash(req.User) == "" {
+		req.User = strings.ToLower(req.User) // a phone may have capitalised it
+	}
 	if !validUsername(req.User) || !checkPassword(req.User, req.Pass) {
+		// the journal says why (never the password), so a failing login can be looked into
+		why := "wrong password"
+		switch {
+		case !validUsername(req.User):
+			why, req.User = "invalid user name", "?"
+		case shadowHash(req.User) == "":
+			why = "no such user"
+		case req.Pass == "":
+			why = "empty password"
+		}
+		log.Printf("login failed from %s as %q: %s", ip, req.User, why)
 		s.limiter.failed(ip)
 		time.Sleep(time.Second)
 		fail(w, http.StatusUnauthorized, "Wrong user name or password.")
 		return
 	}
 	s.limiter.reset(ip)
+	log.Printf("login from %s as %q", ip, req.User)
 	admin := inGroup(req.User, adminGroup)
 	tok, sess := s.sessions.create(req.User, admin)
 	setSessionCookie(w, tok, int(sessionAbsolute.Seconds()))
