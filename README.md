@@ -54,7 +54,7 @@ It shows what it will do and asks first, then:
    NetworkManager used (the MAC), so the Pi keeps its address.
 
 Running it again is safe; a log is kept in `/var/log/pke-node-setup.log`.
-AvaScan runs on 32-bit (armhf) and 64-bit ARM (arm64); its installer picks the build.
+Apps built only for 32-bit ARM so far (AvaScan) show as not available on 64-bit ARM.
 
 Login uses the device's Linux accounts; only members of the `sudo` group can
 change anything.

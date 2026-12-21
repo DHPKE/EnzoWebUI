@@ -50,13 +50,13 @@ func TestAppInputs(t *testing.T) {
 	}
 }
 
-// Apps built only for some processors are offered only there (AvaScan: 32- and 64-bit ARM).
+// Apps built only for some processors are offered only there (AvaScan: 32-bit ARM).
 func TestAppArches(t *testing.T) {
 	a := appByID("avascan")
 	if a == nil {
 		t.Fatal("avascan missing")
 	}
-	if want := runtime.GOARCH == "arm" || runtime.GOARCH == "arm64"; a.Available != want {
+	if want := runtime.GOARCH == "arm"; a.Available != want {
 		t.Errorf("avascan available=%v on %s", a.Available, runtime.GOARCH)
 	}
 	if code := installAppCLI("no-such-app"); code != 2 {

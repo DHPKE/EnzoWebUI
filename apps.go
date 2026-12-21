@@ -234,10 +234,10 @@ rm -f /etc/apt/sources.list.d/nodesource.list /etc/apt/sources.list.d/nodesource
 step "Node-RED removed. Flows stay in the user's ~/.node-red folder."`,
 	},
 	{
-		ID: "avascan", Name: "AvaScan", Available: true, arches: []string{"arm", "arm64"},
+		ID: "avascan", Name: "AvaScan", Available: true, arches: []string{"arm"},
 		Description: "Network scanner for live production networks (Dante, AES67, NMOS, PTP, Art-Net, sACN, LLDP, VLANs), with test servers and clients and a packet analyzer.",
 		Ports:       []string{"none on the network (opens inside this WebUI)"}, WebPath: "/apps/avascan/",
-		Res: resources{RAM: "10-60 MB (more while recording packets)", Disk: "about 17-19 MB", CPU: "5-30 % of one core while scanning, depending on the traffic"},
+		Res: resources{RAM: "10-60 MB (more while recording packets)", Disk: "about 17 MB", CPU: "5-30 % of one core while scanning, depending on the traffic"},
 		Note: "The AvaScan web edition from github.com/DHPKE/AvaScanPorts. It opens inside this WebUI (Apps > AvaScan in the sidebar), for admins only. " +
 			"Its test servers (MQTT, iPerf3, HTTP, TFTP, ...) open only the ports you start them on: choose ports Mosquitto or iPerf3 do not use, and allow them in the firewall. " +
 			"Updates come from its releases.",
