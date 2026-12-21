@@ -64,6 +64,7 @@ type app struct {
 	install     string
 	remove      string
 	arches      []string // Go architectures (arm, arm64) it is built for; empty: all
+	enzoNote    string   // added to Note on the Enzo only (its hardware)
 }
 
 // common shell prelude for every script
@@ -134,7 +135,7 @@ var apps = []*app{
 		Description: "DNS server with ad and tracker blocking for the whole network, with its own admin page.",
 		Ports:       []string{"53/udp", "53/tcp", "80/tcp"}, WebPort: "80/admin/", WebScheme: "http",
 		Res:    resources{RAM: "35-60 MB", Disk: "about 120 MB, plus the query log (up to a few hundred MB)", CPU: "under 2 %, short peaks when block lists update"},
-		Note:   "Turns off the systemd-resolved stub listener so Pi-hole can use port 53. Answers DNS queries on lan1 and lan2.",
+		Note:   "Turns off the systemd-resolved stub listener so Pi-hole can use port 53. Answers DNS queries on every port.",
 		marker: []string{"/usr/local/bin/pihole"}, service: "pihole-FTL",
 		check: `[ -f /etc/pihole/versions ] || { echo "? ?"; exit 0; }
 pihole updatechecker >/dev/null 2>&1 || true
@@ -210,7 +211,7 @@ step "Mosquitto removed."`,
 		Description: "Flow-based programming for control, automation and integrations (OSC, MQTT, serial, HTTP).",
 		Ports:       []string{"1880/tcp"}, WebPort: "1880/", WebScheme: "http",
 		Res:    resources{RAM: "100 MB idle (measured), 150-300 MB with larger flows", Disk: "about 350 MB (measured: Node.js 188 MB + Node-RED 163 MB)", CPU: "0 % idle, depends on the flows"},
-		Note:   "Uses the official Node-RED installer (Node.js from NodeSource). Runs as the user 'nodered', which may use the RS-232 port and the sound card.",
+		Note:   "Uses the official Node-RED installer (Node.js from NodeSource). Runs as the user 'nodered', which may use the serial ports and the sound card.",
 		marker: []string{"/usr/bin/node-red", "/usr/local/bin/node-red"}, service: "nodered",
 		check: `cur=$(node -p 'require(process.argv[1]).version' "$(npm root -g 2>/dev/null)/node-red/package.json" 2>/dev/null)
 lat=$(npm view node-red version 2>/dev/null | tail -n 1)
@@ -261,7 +262,7 @@ step "AvaScan removed."`,
 		Description: "NTP time server with timecode (Art-Net, MIDI over RTP) for show networks, with its own web interface on port 8443.",
 		Ports:       []string{"8443/tcp", "123/udp", "5004/udp", "5005/udp"}, WebPort: "8443/", WebScheme: "https",
 		Res: resources{RAM: "50-80 MB (Python services + chrony)", Disk: "about 40 MB (Python, chrony)", CPU: "1-3 % (timecode at 25-30 fps)"},
-		Note: "The Enzo edition of AVAntpServer (its folder SlimPorts-AvaScan): network, VLANs and firewall stay with this WebUI; pick the interfaces for NTP and timecode in its INTERFACES tab. " +
+		Note: "The slim edition of AVAntpServer (its folder SlimPorts-AvaScan): network, VLANs and firewall stay with this WebUI; pick the interfaces for NTP and timecode in its INTERFACES tab. " +
 			"Sends Art-Net on UDP 6454. Replaces systemd-timesyncd with chrony. Set its admin password with 'Set admin password' first.",
 		marker: []string{"/opt/avantp/avantp"}, service: "avantp-web",
 		check: `cur=$(cat /opt/avantp/VERSION 2>/dev/null)
@@ -293,8 +294,9 @@ step "Password for 'admin' set."`}},
 		ID: "iperf3", Name: "iPerf3", Available: true,
 		Description: "Network throughput test: a server other devices can measure against, and a client to test against another iPerf3 server.",
 		Ports:       []string{"5201/tcp", "5201/udp"}, Res: resources{RAM: "2-5 MB", Disk: "about 1 MB", CPU: "0 % idle, one core during a test"},
-		Note:   "The server runs only while it is started. Both switch ports share one 100 Mbit/s link to the processor, so expect up to about 94 Mbit/s.",
-		marker: []string{"/usr/bin/iperf3"}, service: "iperf3",
+		Note:     "The server runs only while it is started.",
+		enzoNote: "Both switch ports share one 100 Mbit/s link to the processor, so expect up to about 94 Mbit/s.",
+		marker:   []string{"/usr/bin/iperf3"}, service: "iperf3",
 		check:  `aptver iperf3`,
 		update: `upgrade_pkgs iperf3`,
 		install: `echo "iperf3 iperf3/start_daemon boolean false" | debconf-set-selections
@@ -391,8 +393,12 @@ type appView struct {
 }
 
 func init() {
+	enzo := isEnzo()
 	for _, a := range apps {
 		a.Updatable = a.update != ""
+		if enzo && a.enzoNote != "" {
+			a.Note += " " + a.enzoNote
+		}
 		if len(a.arches) > 0 && !slices.Contains(a.arches, runtime.GOARCH) {
 			a.Available = false
 			a.Note = "Not built for this processor (" + runtime.GOARCH + ") yet. " + a.Note
