@@ -24,9 +24,9 @@ It shows what it will do and asks first, then:
    services (Bluetooth too, unless `--keep-bluetooth`);
 2. installs what the node needs: nftables, zram swap (unless the OS has its own,
    as Raspberry Pi OS does), a persistent but capped journal, the hardware watchdog;
-3. installs the WebUI from the latest release (checksums verified) and the login
-   user (`pkenode` by default; a new user's password is asked for, or taken from
-   `PKE_PASS`);
+3. installs the WebUI from the latest release (checksums verified). It logs in
+   with the Pi's own users (members of `sudo`, e.g. the one set in Raspberry Pi
+   Imager); the script creates no user and sets no password;
 4. installs apps only when named with `--apps`, otherwise use the Apps page;
 5. sets up the board: I2C (OLED), and USB host mode on a CM4;
 6. hands the network from NetworkManager to systemd-networkd and -resolved (DNS,

@@ -2,7 +2,8 @@
 # pke-node-setup.sh: turns a fresh Raspberry Pi OS Lite or Debian 13 (trixie) into a PKE node:
 #   1. slims the OS down (documentation, unused services and packages)
 #   2. installs what the node needs (systemd-networkd/-resolved, nftables, zram swap, ...)
-#   3. installs the WebUI (HTTPS on port 9090) and the login user
+#   3. installs the WebUI (HTTPS on port 9090); it logs in with the system's own sudo users
+#      (the user set in Raspberry Pi Imager). No user or password is created or changed.
 #   4. installs apps, only those named with --apps (otherwise on demand on the Apps page)
 #   5. sets up the board (Raspberry Pi CM4: USB host, I2C for the OLED)
 #   6. hands the network to systemd-networkd: the on-board port becomes lan1, the second
@@ -13,9 +14,8 @@
 #   curl -fsSLO https://github.com/DHPKE/EnzoWebUI/releases/latest/download/pke-node-setup.sh
 #   sudo bash pke-node-setup.sh
 # Options:
-#   --yes              no questions (the login password then comes from PKE_PASS or PKE_PASS_HASH)
+#   --yes              no questions
 #   --hostname NAME    set the host name (answers as NAME.local); default: keep it
-#   --user NAME        WebUI/SSH login with sudo, created if missing (default: pkenode)
 #   --apps a,b         also install these apps (ids as on the Apps page, e.g. mosquitto,nodered)
 #   --poe-plus         load the Raspberry Pi PoE+ HAT overlay (fan control) explicitly
 #   --keep-bluetooth   do not remove the Bluetooth stack
@@ -27,7 +27,6 @@
 set -euo pipefail
 
 REPO=DHPKE/EnzoWebUI
-NODE_USER=pkenode
 HOSTNAME_NEW=
 APPS=
 YES=0 SLIM=1 NETWORK=1 REBOOT=0 POE_PLUS=0 KEEP_BT=0
@@ -48,7 +47,6 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --yes|-y) YES=1 ;;
     --hostname) HOSTNAME_NEW=${2:?--hostname needs a name}; shift ;;
-    --user) NODE_USER=${2:?--user needs a name}; shift ;;
     --apps) APPS=${2:?--apps needs a list}; shift ;;
     --repo) REPO=${2:?--repo needs owner/name}; shift ;;
     --poe-plus) POE_PLUS=1 ;;
@@ -66,7 +64,6 @@ done
 
 [ "$(id -u)" -eq 0 ] || die "run it as root: sudo bash $0"
 [[ "$REPO" =~ ^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$ ]] || die "--repo must be owner/name"
-[[ "$NODE_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "--user: lower-case letters, digits, - and _"
 [ -z "$HOSTNAME_NEW" ] || [[ "$HOSTNAME_NEW" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] ||
   die "--hostname: letters, digits and -, at most 63"
 [ -z "$APPS" ] || [[ "$APPS" =~ ^[a-z0-9-]+(,[a-z0-9-]+)*$ ]] || die "--apps: ids separated by commas"
@@ -87,22 +84,10 @@ IS_PI=0; IS_CM4=0
 case "$MODEL" in *"Raspberry Pi"*) IS_PI=1 ;; esac
 case "$MODEL" in *"Compute Module 4"*) IS_CM4=1 ;; esac
 
-# The login: an existing user keeps its password. A new one gets PKE_PASS / PKE_PASS_HASH or asks.
-NEW_USER=0
-id "$NODE_USER" >/dev/null 2>&1 || NEW_USER=1
-PASS_HASH=${PKE_PASS_HASH:-}
-if [ "$NEW_USER" = 1 ] && [ -z "$PASS_HASH" ] && [ -z "${PKE_PASS:-}" ]; then
-  if [ "$YES" = 1 ] || [ ! -r /dev/tty ]; then
-    die "user $NODE_USER does not exist: give its password in PKE_PASS (sudo PKE_PASS='...' bash $0 ...)"
-  fi
-  while :; do
-    read -rsp "Password for the new user $NODE_USER (WebUI and SSH): " p1 </dev/tty; echo
-    read -rsp "Again: " p2 </dev/tty; echo
-    [ "$p1" = "$p2" ] && [ ${#p1} -ge 8 ] && break
-    echo "They differ or are shorter than 8 characters, again."
-  done
-  PKE_PASS=$p1; unset p1 p2
-fi
+# The WebUI logs in with the system's own accounts; members of group sudo may change things.
+# This script creates no user and sets no password: the system must already have one.
+ADMINS=$(getent group sudo | cut -d: -f4 | tr ',' ' ')
+[ -n "$ADMINS" ] || die "no user in group sudo to log in to the WebUI: create one first (Raspberry Pi Imager settings, or adduser + usermod -aG sudo)"
 
 # Network checks (step 6): which ports become lan1/lan2, and is it safe to switch over?
 wired() {   # on-board and PCIe Ethernet, not Wi-Fi, not USB, not virtual
@@ -145,7 +130,7 @@ fi
 echo "PKE node setup on $MODEL, ${PRETTY_NAME} ($ARCH)"
 echo "  1. slim the OS                $([ $SLIM = 1 ] && echo yes || echo skipped)"
 echo "  2. dependencies               yes"
-echo "  3. WebUI from github.com/$REPO, login $NODE_USER$([ $NEW_USER = 1 ] && echo ' (new)')"
+echo "  3. WebUI from github.com/$REPO, login: $ADMINS"
 echo "  4. apps                       ${APPS:-none (install them on the Apps page)}"
 echo "  5. board                      $([ $IS_CM4 = 1 ] && echo 'CM4: USB host, I2C' || { [ $IS_PI = 1 ] && echo 'Raspberry Pi: I2C' || echo 'nothing to do'; })"
 if [ "$NETWORK" = 1 ]; then
@@ -332,21 +317,6 @@ ExecStart=/usr/sbin/nft -f /var/lib/enzo-webui/firewall.nft
 WantedBy=sysinit.target
 EOF
 
-if [ "$NEW_USER" = 1 ]; then
-  groups=sudo
-  for g in dialout audio video i2c gpio plugdev; do getent group "$g" >/dev/null && groups+=",$g"; done
-  useradd -m -s /bin/bash -G "$groups" "$NODE_USER"
-  if [ -n "$PASS_HASH" ]; then
-    printf '%s:%s\n' "$NODE_USER" "$PASS_HASH" | chpasswd -e
-  else
-    printf '%s:%s\n' "$NODE_USER" "$PKE_PASS" | chpasswd
-  fi
-  unset PKE_PASS PASS_HASH
-  echo "created user $NODE_USER (sudo)"
-else
-  usermod -aG sudo "$NODE_USER"
-  echo "user $NODE_USER exists: password unchanged, in group sudo"
-fi
 if [ -n "$HOSTNAME_NEW" ]; then
   if booted; then hostnamectl set-hostname "$HOSTNAME_NEW"; else echo "$HOSTNAME_NEW" >/etc/hostname; fi
   if grep -q '^127\.0\.1\.1' /etc/hosts; then
@@ -550,7 +520,7 @@ fi
 
 host=$(cat /etc/hostname)
 say "Done"
-echo "WebUI:  https://$host.local:9090  (or https://<address>:9090), login $NODE_USER"
+echo "WebUI:  https://$host.local:9090  (or https://<address>:9090), login with your user: $ADMINS"
 echo "Log:    $LOG"
 if [ "$NEED_REBOOT" = 1 ]; then
   echo "After the reboot the ports are lan1${LAN2:+ and lan2}, managed in the WebUI. If lan1 has no address"
