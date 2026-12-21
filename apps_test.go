@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"runtime"
+	"testing"
+)
 
 func TestAppInputs(t *testing.T) {
 	seen := map[string]bool{}
@@ -44,5 +47,19 @@ func TestAppInputs(t *testing.T) {
 				t.Errorf("%s: %q accepted", c.in.Label, s)
 			}
 		}
+	}
+}
+
+// Apps built only for some processors are offered only there (AvaScan: 32-bit ARM).
+func TestAppArches(t *testing.T) {
+	a := appByID("avascan")
+	if a == nil {
+		t.Fatal("avascan missing")
+	}
+	if want := runtime.GOARCH == "arm"; a.Available != want {
+		t.Errorf("avascan available=%v on %s", a.Available, runtime.GOARCH)
+	}
+	if code := installAppCLI("no-such-app"); code != 2 {
+		t.Errorf("unknown app: exit %d", code)
 	}
 }

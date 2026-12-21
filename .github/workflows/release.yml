@@ -1,6 +1,7 @@
-# Enzo WebUI: test, build for the Enzo (32-bit ARM) and publish a release on
-# every push to main. Enzos update from the latest release:
-# enzo-webui-armv7, VERSION and SHA256SUMS (System > Updates in the WebUI).
+# PKE node WebUI: test, build for the Enzo (32-bit ARM) and the Raspberry Pi (64-bit ARM) and
+# publish a release on every push to main. Devices update from the latest release
+# (System > Updates in the WebUI): enzo-webui-armv7 / enzo-webui-arm64, VERSION and SHA256SUMS.
+# A Raspberry Pi is set up with pke-node-setup.sh from the same release.
 name: Release
 
 on:
@@ -27,14 +28,19 @@ jobs:
       - run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
       - run: go test ./...
-      - name: Build for armv7
+      - name: Check the setup script
+        run: bash -n installer/pke-node-setup.sh && shellcheck -S warning installer/pke-node-setup.sh
+      - name: Build for armv7 (Enzo) and arm64 (Raspberry Pi)
         run: |
           version="r${{ github.run_number }}-$(echo ${{ github.sha }} | cut -c1-7)"
           mkdir dist
           CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
             go build -trimpath -ldflags "-s -w -X main.version=$version" -o dist/enzo-webui-armv7 .
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+            go build -trimpath -ldflags "-s -w -X main.version=$version" -o dist/enzo-webui-arm64 .
+          install -m 0644 installer/pke-node-setup.sh dist/
           echo "$version" > dist/VERSION
-          cd dist && sha256sum VERSION enzo-webui-armv7 > SHA256SUMS && cat SHA256SUMS
+          cd dist && sha256sum VERSION enzo-webui-armv7 enzo-webui-arm64 pke-node-setup.sh > SHA256SUMS && cat SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: enzo-webui-armv7

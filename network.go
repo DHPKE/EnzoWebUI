@@ -634,6 +634,9 @@ func externalManager() string {
 	if m, _ := filepath.Glob(filepath.Join(networkdDir, "*avantp*.network")); len(m) > 0 {
 		return "AVAntpServer"
 	}
+	if unitState("is-active", "NetworkManager.service") {
+		return "NetworkManager"
+	}
 	return ""
 }
 

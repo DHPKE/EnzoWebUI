@@ -45,11 +45,15 @@ func main() {
 	stateDir := flag.String("state", "/var/lib/enzo-webui", "directory for the TLS certificate and settings")
 	plain := flag.Bool("insecure-http", false, "serve plain HTTP (development only)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	installApp := flag.String("install-app", "", "install this app (as on the Apps page) in the foreground and exit")
 	flag.StringVar(&updateRepo, "update-repo", updateRepo, "GitHub repository (owner/name) whose releases update this WebUI")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(version)
 		return
+	}
+	if *installApp != "" {
+		os.Exit(installAppCLI(*installApp))
 	}
 	if !repoRe.MatchString(updateRepo) {
 		log.Fatalf("-update-repo %q is not owner/name", updateRepo)

@@ -1,16 +1,52 @@
 # Enzo WebUI
 
-The web interface of the AMX Enzo (NMX-MM-1000) running Debian 13: network
-ports and VLANs, firewall, users, apps on demand and system settings, on
-`https://<device>:9090`. One Go binary with the pages built in.
+The web interface of PKE nodes running Debian 13: network ports and VLANs,
+firewall, users, apps on demand and system settings, on
+`https://<device>:9090`. One Go binary with the pages built in. It runs on
+
+- the AMX Enzo (NMX-MM-1000, 32-bit ARM), which has its own SD card image, and
+- the Raspberry Pi (64-bit ARM), for example a CM4 on the 52Pi CM4 Router Board,
+  set up with `pke-node-setup.sh` (below).
+
+## Raspberry Pi: setup script
+
+Start from Raspberry Pi OS Lite (64-bit, based on Debian 13) or Debian 13 for the
+Raspberry Pi, with SSH and a network cable on the on-board port. Then:
+
+```sh
+curl -fsSLO https://github.com/DHPKE/EnzoWebUI/releases/latest/download/pke-node-setup.sh
+sudo bash pke-node-setup.sh            # --help lists the options
+```
+
+It shows what it will do and asks first, then:
+
+1. slims the OS: no documentation or man pages, no swap file, no unused
+   services (Bluetooth too, unless `--keep-bluetooth`);
+2. installs what the node needs: systemd-networkd and -resolved (mDNS), nftables,
+   zram swap, a persistent but capped journal, the hardware watchdog;
+3. installs the WebUI from the latest release (checksums verified) and the login
+   user (`pkenode` by default; a new user's password is asked for, or taken from
+   `PKE_PASS`);
+4. installs apps only when named with `--apps`, otherwise use the Apps page;
+5. sets up the board: I2C (OLED), and USB host mode on a CM4;
+6. hands the network from NetworkManager to systemd-networkd: the on-board port
+   becomes `lan1`, the second wired port (the CM4 router board's RTL8111E) `lan2`,
+   as on the Enzo, so the WebUI's network, VLAN, switch-mode and firewall pages
+   work unchanged (switch mode is a software bridge here). Then it reboots. If no
+   port gets an address within 3 minutes, the previous network setup is restored
+   and the Pi reboots once more.
+
+Running it again is safe; a log is kept in `/var/log/pke-node-setup.log`.
+Apps built only for the Enzo (AvaScan) show as not available on 64-bit ARM.
 
 Login uses the device's Linux accounts; only members of the `sudo` group can
 change anything.
 
 ## Updates
 
-Every push to `main` is tested, built for 32-bit ARM and published as a
-release (`enzo-webui-armv7`, `VERSION`, `SHA256SUMS`). On the Enzo:
+Every push to `main` is tested, built for 32-bit and 64-bit ARM and published
+as a release (`enzo-webui-armv7`, `enzo-webui-arm64`, `pke-node-setup.sh`,
+`VERSION`, `SHA256SUMS`). Each device fetches the build for its processor. On the Enzo:
 **System → Updates → Update WebUI**. The device downloads the latest release,
 checks the checksums, swaps the binary and restarts the WebUI; if the new
 version does not answer within about 20 seconds, the previous one is put back.

@@ -18,14 +18,15 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
-// GitHub repository whose latest release holds the WebUI: enzo-webui-armv7,
-// VERSION and SHA256SUMS. Set with -update-repo.
+// GitHub repository whose latest release holds the WebUI: enzo-webui-armv7 (Enzo),
+// enzo-webui-arm64 (Raspberry Pi), VERSION and SHA256SUMS. Set with -update-repo.
 var updateRepo = "DHPKE/EnzoWebUI"
 
 var repoRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$`)
@@ -189,6 +190,14 @@ apt-get clean
 // restarts the WebUI: a restart from inside this job would kill the job before
 // it finished. If the new version does not answer on HTTPS within a few
 // seconds, the previous binary is put back.
+// webuiAsset is the release file built for this processor.
+func webuiAsset() string {
+	if runtime.GOARCH == "arm" {
+		return "enzo-webui-armv7"
+	}
+	return "enzo-webui-" + runtime.GOARCH
+}
+
 func webuiUpdateScript() string {
 	return fmt.Sprintf(`need curl ca-certificates
 base=https://github.com/%[1]s/releases/latest/download
@@ -196,17 +205,17 @@ bin=/usr/local/sbin/enzo-webui
 tmp=$(mktemp -d /var/tmp/enzo-webui-update.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 step "Downloading the newest Enzo WebUI from github.com/%[1]s"
-for f in VERSION SHA256SUMS enzo-webui-armv7; do
+for f in VERSION SHA256SUMS %[3]s; do
   curl -fsSL --retry 3 --max-time 300 -o "$tmp/$f" "$base/$f"
 done
 step "Checking it"
 # both files must be listed: a list without the binary is refused
-(cd "$tmp" && grep -E '^[0-9a-f]{64}  (VERSION|enzo-webui-armv7)$' SHA256SUMS > sums &&
+(cd "$tmp" && grep -E '^[0-9a-f]{64}  (VERSION|%[3]s)$' SHA256SUMS > sums &&
   [ "$(wc -l < sums)" -eq 2 ] && sha256sum -c --strict sums)
-chmod 0755 "$tmp/enzo-webui-armv7"
-new=$("$tmp/enzo-webui-armv7" -version)
+chmod 0755 "$tmp/%[3]s"
+new=$("$tmp/%[3]s" -version)
 echo "installed: %[2]s, new: $new"
-install -m 0755 "$tmp/enzo-webui-armv7" "$bin.new"
+install -m 0755 "$tmp/%[3]s" "$bin.new"
 step "Installing version $new: the WebUI restarts in a few seconds. Reload the page then."
 systemd-run --quiet --collect --unit="enzo-webui-swap-$(date +%%s)" /bin/sh -c '
   sleep 3
@@ -220,7 +229,7 @@ systemd-run --quiet --collect --unit="enzo-webui-swap-$(date +%%s)" /bin/sh -c '
   mv -f /usr/local/sbin/enzo-webui.prev /usr/local/sbin/enzo-webui
   systemctl restart enzo-webui
   logger -t enzo-webui-update "the new version did not start; the previous one is back"'
-`, updateRepo, cleanVersion(version))
+`, updateRepo, cleanVersion(version), webuiAsset())
 }
 
 // ---- handlers ----

@@ -3,11 +3,13 @@ package main
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,6 +63,7 @@ type app struct {
 	proxy       string // "127.0.0.1:port": the app's local web interface, shown at WebPath for admins only
 	install     string
 	remove      string
+	arches      []string // Go architectures (arm, arm64) it is built for; empty: all
 }
 
 // common shell prelude for every script
@@ -231,7 +234,7 @@ rm -f /etc/apt/sources.list.d/nodesource.list /etc/apt/sources.list.d/nodesource
 step "Node-RED removed. Flows stay in the user's ~/.node-red folder."`,
 	},
 	{
-		ID: "avascan", Name: "AvaScan", Available: true,
+		ID: "avascan", Name: "AvaScan", Available: true, arches: []string{"arm"},
 		Description: "Network scanner for live production networks (Dante, AES67, NMOS, PTP, Art-Net, sACN, LLDP, VLANs), with test servers and clients and a packet analyzer.",
 		Ports:       []string{"none on the network (opens inside this WebUI)"}, WebPath: "/apps/avascan/",
 		Res: resources{RAM: "10-60 MB (more while recording packets)", Disk: "about 17 MB", CPU: "5-30 % of one core while scanning, depending on the traffic"},
@@ -390,6 +393,51 @@ type appView struct {
 func init() {
 	for _, a := range apps {
 		a.Updatable = a.update != ""
+		if len(a.arches) > 0 && !slices.Contains(a.arches, runtime.GOARCH) {
+			a.Available = false
+			a.Note = "Not built for this processor (" + runtime.GOARCH + ") yet. " + a.Note
+		}
+	}
+}
+
+// installAppCLI runs an app's install recipe in the foreground (enzo-webui -install-app <id>),
+// for setup scripts; the output goes to the terminal. It returns the exit code.
+func installAppCLI(id string) int {
+	a := appByID(id)
+	switch {
+	case a == nil:
+		ids := make([]string, len(apps))
+		for i, x := range apps {
+			ids[i] = x.ID
+		}
+		fmt.Fprintf(os.Stderr, "unknown app %q (apps: %s)\n", id, strings.Join(ids, ", "))
+		return 2
+	case !a.Available:
+		fmt.Fprintf(os.Stderr, "%s cannot be installed on this device\n", a.Name)
+		return 2
+	case a.installed():
+		fmt.Printf("%s is already installed\n", a.Name)
+		return 0
+	}
+	cmd := exec.Command("bash", "-c", prelude+a.install)
+	cmd.Env = scriptEnv("")
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		if cmd.ProcessState != nil {
+			return cmd.ProcessState.ExitCode()
+		}
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
+}
+
+// scriptEnv is the environment of every app script.
+func scriptEnv(input string) []string {
+	return []string{
+		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"HOME=/root", "LANG=C.UTF-8", "TERM=dumb", "DEBIAN_FRONTEND=noninteractive",
+		"INPUT=" + input,
 	}
 }
 
@@ -525,11 +573,7 @@ func (m *appManager) run(j *job, script, input string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash", "-c", prelude+script)
-	cmd.Env = []string{
-		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-		"HOME=/root", "LANG=C.UTF-8", "TERM=dumb", "DEBIAN_FRONTEND=noninteractive",
-		"INPUT=" + input,
-	}
+	cmd.Env = scriptEnv(input)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	pr, pw := io.Pipe()

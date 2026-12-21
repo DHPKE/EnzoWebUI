@@ -2,6 +2,7 @@ package main
 
 import (
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -117,5 +118,17 @@ func TestUpdateScriptsParse(t *testing.T) {
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Errorf("%s: %v\n%s", name, err, out)
 		}
+	}
+}
+
+// The self-update fetches the release file of this processor; the Enzo's (armv7) name never changes.
+func TestWebuiAsset(t *testing.T) {
+	a := webuiAsset()
+	if runtime.GOARCH == "arm" && a != "enzo-webui-armv7" || runtime.GOARCH != "arm" && a != "enzo-webui-"+runtime.GOARCH {
+		t.Errorf("asset %q on %s", a, runtime.GOARCH)
+	}
+	w := webuiUpdateScript()
+	if strings.Count(w, a) < 4 || strings.Contains(w, "%!") {
+		t.Errorf("update script does not use %q throughout:\n%s", a, w)
 	}
 }
