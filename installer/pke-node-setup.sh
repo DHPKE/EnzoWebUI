@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # pke-node-setup.sh: turns a fresh Raspberry Pi OS Lite or Debian 13 (trixie) into a PKE node:
-#   1. slims the OS down (documentation, unused services and packages)
+#   1. slims the OS down (documentation, unused services and packages, the swap file, kernels
+#      for other boards, kernel headers, Wi-Fi firmware for USB adapters, camera drivers)
 #   2. installs what the node needs (systemd-networkd/-resolved, nftables, zram swap, ...)
 #   3. installs the WebUI (HTTPS on port 9090); it logs in with the system's own sudo users
 #      (the user set in Raspberry Pi Imager). No user or password is created or changed.
@@ -236,12 +237,44 @@ EOF
   rm -rf /usr/share/man/* /usr/share/info/* /usr/share/lintian/*
   find /usr/share/locale -mindepth 1 -maxdepth 1 ! -name locale.alias -exec rm -rf {} + 2>/dev/null || true
 
-  # Unused on an appliance. Never the kernel, firmware, bootloader or raspi-config.
+  # Unused on an appliance. Never the running kernel, the bootloader (rpi-eeprom) or raspi-config.
   # A swap file wears the eMMC/SD card: zram replaces it (step 2).
   purge_installed triggerhappy modemmanager man-db manpages manpages-dev apt-listchanges \
     unattended-upgrades rsyslog nfs-common rpcbind ntfs-3g dphys-swapfile \
-    rpi-connect-lite rpicam-apps-lite rpicam-apps
+    rpi-connect-lite rpicam-apps-lite rpicam-apps mkvtoolnix v4l-utils gdb strace udisks2
   [ "$KEEP_BT" = 1 ] || purge_installed bluez pi-bluetooth bluez-firmware
+  # Wi-Fi firmware for USB adapters (~190 MB). The Pi's own Wi-Fi (firmware-brcm80211) and
+  # Realtek (Ethernet adapters, firmware-realtek) stay.
+  purge_installed firmware-atheros firmware-mediatek firmware-libertas
+  # Raspberry Pi OS installs a kernel for every board (Pi 3/4/CM4 and Pi 5): keep the running one.
+  # Headers (and the compiler they pull in) only build kernel modules: kept when DKMS is there.
+  installed() { dpkg-query -W -f '${db:Status-Abbrev}${Package}\n' "$@" 2>/dev/null | awk '/^ii/ {print substr($0, 4)}'; }
+  kernel=$(uname -r) old=()
+  case $kernel in
+    *+rpt-rpi-*)
+      for p in $(installed 'linux-image-*'); do
+        case $p in *-"${kernel#*+rpt-}") ;; *rpi-*) old+=("$p") ;; esac
+      done ;;
+  esac
+  have dkms || mapfile -t -O "${#old[@]}" old < <(installed 'linux-headers-*')
+  [ ${#old[@]} -eq 0 ] || purge_installed "${old[@]}"
+  # Raspberry Pi OS: zram only, no swap file (rpi-swap removes /var/swap at the next boot)
+  if have rpi-swap; then
+    put /etc/rpi/swap.conf.d/90-pke-node.conf <<'EOF'
+# PKE node: compressed swap in RAM only, no swap file on the eMMC/SD card (pke-node-setup.sh)
+[Main]
+Mechanism=zram
+EOF
+  fi
+  # Raspberry Pi: no camera and video-codec drivers (the camera ports are switched off in step 5)
+  [ "$IS_PI" = 1 ] && put /etc/modprobe.d/pke-node-slim.conf <<'EOF'
+# PKE node: unused camera and video-codec drivers (pke-node-setup.sh)
+blacklist bcm2835_v4l2
+blacklist bcm2835_codec
+blacklist bcm2835_isp
+blacklist bcm2835_mmal_vchiq
+blacklist rpi_hevc_dec
+EOF
   "${APT[@]}" autoremove --purge
   "${APT[@]}" clean
   # no unattended apt runs (updates come from the WebUI), no scrubbing, no dpkg database copies
@@ -391,6 +424,8 @@ if [ "$IS_PI" = 1 ]; then
   fi
   # a PoE+ HAT is found by its ID EEPROM; this loads it when the carrier board does not wire that up
   [ "$POE_PLUS" = 1 ] && lines+=$'\ndtoverlay=rpi-poe-plus'
+  # slim: no camera or DSI display detection (HDMI keeps working)
+  [ "$SLIM" = 1 ] && lines+=$'\ncamera_auto_detect=0\ndisplay_auto_detect=0'
   if [ -f "$cfg" ]; then put_block "$cfg" <<<"$lines"; else warn "no config.txt found: board settings skipped"; fi
   # Debian's raspi-firmware regenerates config.txt; its extra lines live here
   [ -e /etc/default/raspi-firmware ] && put_block /etc/default/raspi-firmware-custom <<<"$lines"
