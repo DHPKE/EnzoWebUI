@@ -288,6 +288,42 @@ EOF
       [ "$(systemctl get-default)" != graphical.target ] || systemctl set-default multi-user.target
     fi
   fi
+  mkdir -p /opt   # goes with the last desktop package in it; apps install there
+  # Tools a node does not use; an app that needs one installs it. git stays for AvaNTPServerPorts' updater.
+  purge_installed p7zip-full cifs-utils pkg-config debconf-utils rpi-keyboard-config rpi-keyboard-fw-update
+  [ -e /opt/avantp ] || purge_installed git
+  # cloud-init did its work (Raspberry Pi Imager settings) at the first boot. It and netplan belong to
+  # the way back of step 6: only once the new network setup was confirmed (a second run of this script).
+  if [ -e "$STATE/old-units.done" ] && [ ! -e "$STATE/net-guard" ]; then
+    purge_installed cloud-init rpi-cloud-init-mods netplan.io
+  fi
+  # apt: compressed package lists in one language, no second copy of its cache (saves ~200 MB)
+  put /etc/apt/apt.conf.d/91-pke-small-cache <<'EOF'
+// PKE node: small package lists and cache (pke-node-setup.sh)
+Acquire::GzipIndexes "true";
+Acquire::CompressionTypes::Order:: "gz";
+Acquire::Languages "none";
+Dir::Cache::srcpkgcache "";
+EOF
+  # Raspberry Pi OS also lists all 32-bit packages: not when none is installed
+  if [ "$ARCH" = arm64 ] && dpkg --print-foreign-architectures | grep -x armhf >/dev/null &&
+    ! dpkg-query -W -f '${Architecture}\n' | grep -x armhf >/dev/null; then
+    dpkg --remove-architecture armhf
+  fi
+  rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin   # step 2 fetches the lists again
+  # Files inside packages that stay: Wi-Fi firmware for Realtek PCIe/USB 6 and 7 adapters, Node.js
+  # headers (only for compiling), bootloader images for the Raspberry Pi 5 on other boards
+  exclude=(/usr/lib/firmware/rtw89 /usr/include/node)
+  case "$MODEL" in
+    *"Raspberry Pi 5"*|*"Compute Module 5"*) ;;
+    *"Raspberry Pi"*) exclude+=(/usr/lib/firmware/raspberrypi/bootloader-2712) ;;
+  esac
+  { echo "# PKE node: unused files of packages that stay (pke-node-setup.sh)"
+    printf 'path-exclude=%s/*\n' "${exclude[@]}"; } | put /etc/dpkg/dpkg.cfg.d/91-pke-unused
+  rm -rf "${exclude[@]}"
+  # ext4 reserves 5 % for root (~350 MB on the CM4's eMMC, shown as used): 1 % is enough
+  root=$(findmnt -no SOURCE / || true)
+  if [ "$(findmnt -no FSTYPE / || true)" = ext4 ] && [ -b "$root" ]; then tune2fs -m 1 "$root" || true; fi
   # Raspberry Pi OS: zram only, no swap file (rpi-swap removes /var/swap at the next boot)
   if have rpi-swap; then
     put /etc/rpi/swap.conf.d/90-pke-node.conf <<'EOF'
