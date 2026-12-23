@@ -175,6 +175,8 @@ echo "Admin password: $PW  (change it with 'Set admin password')"`,
 		remove: `step "Removing Pi-hole"
 if command -v pihole >/dev/null; then yes | pihole uninstall || true; fi
 rm -rf /etc/pihole /opt/pihole /var/www/html/admin
+# left behind, its missing user makes logrotate.service fail every night
+rm -f /etc/logrotate.d/pihole
 rm -f /etc/systemd/resolved.conf.d/enzo-pihole.conf
 systemctl restart systemd-resolved
 ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
