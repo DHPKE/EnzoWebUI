@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # pke-node-setup.sh: turns a fresh Raspberry Pi OS Lite or Debian 13 (trixie) into a PKE node:
 #   1. slims the OS down (documentation, unused services and packages, the swap file, kernels
-#      for other boards, kernel headers, Wi-Fi firmware for USB adapters, camera drivers)
+#      for other boards, kernel headers, Wi-Fi firmware for USB adapters, camera drivers; on
+#      Raspberry Pi OS with desktop also the desktop and its applications)
 #   2. installs what the node needs (systemd-networkd/-resolved, nftables, zram swap, ...)
 #   3. installs the WebUI (HTTPS on port 9090); it logs in with the system's own sudo users
 #      (the user set in Raspberry Pi Imager). No user or password is created or changed.
@@ -258,6 +259,71 @@ EOF
   esac
   have dkms || mapfile -t -O "${#old[@]}" old < <(installed 'linux-headers-*')
   [ ${#old[@]} -eq 0 ] || purge_installed "${old[@]}"
+  # Raspberry Pi OS with desktop instead of Lite: take the desktop, its applications, printing, sound
+  # server, VNC and the compiler away, with everything that only they needed. Packages installed on
+  # purpose (apps, tools) stay: apt removes only what was pulled in automatically.
+  mapfile -t desktop < <(installed 'rpd-*' 'lightdm*' 'xserver-xorg*' 'realvnc-*' wayvnc)
+  if [ ${#desktop[@]} -gt 0 ]; then
+    echo "removing the desktop"
+    # what the desktop packages may have brought along, but a node uses
+    mapfile -t keep < <(installed git jq lsof apparmor busybox bzip2 xz-utils zstd polkitd rfkill iw \
+      wireless-regdb alsa-utils alsa-ucm-conf alsa-topology-conf usb-modeswitch cloud-init rpi-cloud-init-mods)
+    mapfile -t -O "${#desktop[@]}" desktop < <(installed 'cups*' 'libgtk-3-0*' 'libgtk-4-1' gcr gcr4 \
+      pinentry-gnome3 'xfonts-*' x11-common 'fonts-*' adwaita-icon-theme hicolor-icon-theme \
+      pipewire wireplumber packagekit build-essential libmtp-runtime rpi-usb-gadget rpi-update)
+    # NetworkManager is the way back of step 6: only once the new network setup was confirmed
+    if [ -e "$STATE/old-units.done" ] && [ ! -e "$STATE/net-guard" ]; then
+      mapfile -t -O "${#desktop[@]}" desktop < <(installed network-manager avahi-daemon)
+    fi
+    slim=("${APT[@]}" -o APT::AutoRemove::RecommendsImportant=false -o APT::AutoRemove::SuggestsImportant=false
+      purge --autoremove "${desktop[@]}" "${keep[@]/%/+}")
+    # look first: nothing the node cannot do without may be on the list
+    plan=$("${slim[@]}" -s)
+    vital=$(awk '$1 == "Purg" || $1 == "Remv" {print $2}' <<<"$plan" | grep -xE \
+      "openssh-server|sudo|systemd|systemd-sysv|systemd-resolved|udev|iproute2|curl|nftables|initramfs-tools|raspi-firmware|linux-image-${kernel//+/\\+}|firmware-realtek|nodejs|mosquitto|iperf3|zerotier-one|tailscale" || true)
+    if [ -n "$vital" ]; then
+      warn "the desktop stays: removing it would also remove $(xargs <<<"$vital")"
+    else
+      "${slim[@]}"
+      [ "$(systemctl get-default)" != graphical.target ] || systemctl set-default multi-user.target
+    fi
+  fi
+  mkdir -p /opt   # goes with the last desktop package in it; apps install there
+  # Tools a node does not use; an app that needs one installs it. git stays for AvaNTPServerPorts' updater.
+  purge_installed build-essential gcc g++ make gdb p7zip-full cifs-utils pkg-config debconf-utils rpi-keyboard-config rpi-keyboard-fw-update
+  [ -e /opt/avantp ] || purge_installed git
+  # cloud-init did its work (Raspberry Pi Imager settings) at the first boot. It and netplan belong to
+  # the way back of step 6: only once the new network setup was confirmed (a second run of this script).
+  if [ -e "$STATE/old-units.done" ] && [ ! -e "$STATE/net-guard" ]; then
+    purge_installed cloud-init rpi-cloud-init-mods netplan.io
+  fi
+  # apt: compressed package lists in one language, no second copy of its cache (saves ~200 MB)
+  put /etc/apt/apt.conf.d/91-pke-small-cache <<'EOF'
+// PKE node: small package lists and cache (pke-node-setup.sh)
+Acquire::GzipIndexes "true";
+Acquire::CompressionTypes::Order:: "gz";
+Acquire::Languages "none";
+Dir::Cache::srcpkgcache "";
+EOF
+  # Raspberry Pi OS also lists all 32-bit packages: not when none is installed
+  if [ "$ARCH" = arm64 ] && dpkg --print-foreign-architectures | grep -x armhf >/dev/null &&
+    ! dpkg-query -W -f '${Architecture}\n' | grep -x armhf >/dev/null; then
+    dpkg --remove-architecture armhf
+  fi
+  rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin   # step 2 fetches the lists again
+  # Files inside packages that stay: Wi-Fi firmware for Realtek PCIe/USB 6 and 7 adapters, Node.js
+  # headers (only for compiling), bootloader images for the Raspberry Pi 5 on other boards
+  exclude=(/usr/lib/firmware/rtw89 /usr/include/node)
+  case "$MODEL" in
+    *"Raspberry Pi 5"*|*"Compute Module 5"*) ;;
+    *"Raspberry Pi"*) exclude+=(/usr/lib/firmware/raspberrypi/bootloader-2712) ;;
+  esac
+  { echo "# PKE node: unused files of packages that stay (pke-node-setup.sh)"
+    printf 'path-exclude=%s/*\n' "${exclude[@]}"; } | put /etc/dpkg/dpkg.cfg.d/91-pke-unused
+  rm -rf "${exclude[@]}"
+  # ext4 reserves 5 % for root (~350 MB on the CM4's eMMC, shown as used): 1 % is enough
+  root=$(findmnt -no SOURCE / || true)
+  if [ "$(findmnt -no FSTYPE / || true)" = ext4 ] && [ -b "$root" ]; then tune2fs -m 1 "$root" || true; fi
   # Raspberry Pi OS: zram only, no swap file (rpi-swap removes /var/swap at the next boot)
   if have rpi-swap; then
     put /etc/rpi/swap.conf.d/90-pke-node.conf <<'EOF'
