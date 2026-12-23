@@ -290,7 +290,7 @@ EOF
   fi
   mkdir -p /opt   # goes with the last desktop package in it; apps install there
   # Tools a node does not use; an app that needs one installs it. git stays for AvaNTPServerPorts' updater.
-  purge_installed p7zip-full cifs-utils pkg-config debconf-utils rpi-keyboard-config rpi-keyboard-fw-update
+  purge_installed build-essential gcc g++ make gdb p7zip-full cifs-utils pkg-config debconf-utils rpi-keyboard-config rpi-keyboard-fw-update
   [ -e /opt/avantp ] || purge_installed git
   # cloud-init did its work (Raspberry Pi Imager settings) at the first boot. It and netplan belong to
   # the way back of step 6: only once the new network setup was confirmed (a second run of this script).
