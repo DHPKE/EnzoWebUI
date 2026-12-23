@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # pke-node-setup.sh: turns a fresh Raspberry Pi OS Lite or Debian 13 (trixie) into a PKE node:
 #   1. slims the OS down (documentation, unused services and packages, the swap file, kernels
-#      for other boards, kernel headers, Wi-Fi firmware for USB adapters, camera drivers)
+#      for other boards, kernel headers, Wi-Fi firmware for USB adapters, camera drivers; on
+#      Raspberry Pi OS with desktop also the desktop and its applications)
 #   2. installs what the node needs (systemd-networkd/-resolved, nftables, zram swap, ...)
 #   3. installs the WebUI (HTTPS on port 9090); it logs in with the system's own sudo users
 #      (the user set in Raspberry Pi Imager). No user or password is created or changed.
@@ -258,6 +259,35 @@ EOF
   esac
   have dkms || mapfile -t -O "${#old[@]}" old < <(installed 'linux-headers-*')
   [ ${#old[@]} -eq 0 ] || purge_installed "${old[@]}"
+  # Raspberry Pi OS with desktop instead of Lite: take the desktop, its applications, printing, sound
+  # server, VNC and the compiler away, with everything that only they needed. Packages installed on
+  # purpose (apps, tools) stay: apt removes only what was pulled in automatically.
+  mapfile -t desktop < <(installed 'rpd-*' 'lightdm*' 'xserver-xorg*' 'realvnc-*' wayvnc)
+  if [ ${#desktop[@]} -gt 0 ]; then
+    echo "removing the desktop"
+    # what the desktop packages may have brought along, but a node uses
+    mapfile -t keep < <(installed git jq lsof apparmor busybox bzip2 xz-utils zstd polkitd rfkill iw \
+      wireless-regdb alsa-utils alsa-ucm-conf alsa-topology-conf usb-modeswitch cloud-init rpi-cloud-init-mods)
+    mapfile -t -O "${#desktop[@]}" desktop < <(installed 'cups*' 'libgtk-3-0*' 'libgtk-4-1' gcr gcr4 \
+      pinentry-gnome3 'xfonts-*' x11-common 'fonts-*' adwaita-icon-theme hicolor-icon-theme \
+      pipewire wireplumber packagekit build-essential libmtp-runtime rpi-usb-gadget rpi-update)
+    # NetworkManager is the way back of step 6: only once the new network setup was confirmed
+    if [ -e "$STATE/old-units.done" ] && [ ! -e "$STATE/net-guard" ]; then
+      mapfile -t -O "${#desktop[@]}" desktop < <(installed network-manager avahi-daemon)
+    fi
+    slim=("${APT[@]}" -o APT::AutoRemove::RecommendsImportant=false -o APT::AutoRemove::SuggestsImportant=false
+      purge --autoremove "${desktop[@]}" "${keep[@]/%/+}")
+    # look first: nothing the node cannot do without may be on the list
+    plan=$("${slim[@]}" -s)
+    vital=$(awk '$1 == "Purg" || $1 == "Remv" {print $2}' <<<"$plan" | grep -xE \
+      "openssh-server|sudo|systemd|systemd-sysv|systemd-resolved|udev|iproute2|curl|nftables|initramfs-tools|raspi-firmware|linux-image-${kernel//+/\\+}|firmware-realtek|nodejs|mosquitto|iperf3|zerotier-one|tailscale" || true)
+    if [ -n "$vital" ]; then
+      warn "the desktop stays: removing it would also remove $(xargs <<<"$vital")"
+    else
+      "${slim[@]}"
+      [ "$(systemctl get-default)" != graphical.target ] || systemctl set-default multi-user.target
+    fi
+  fi
   # Raspberry Pi OS: zram only, no swap file (rpi-swap removes /var/swap at the next boot)
   if have rpi-swap; then
     put /etc/rpi/swap.conf.d/90-pke-node.conf <<'EOF'
