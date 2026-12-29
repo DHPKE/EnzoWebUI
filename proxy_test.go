@@ -46,6 +46,13 @@ func TestAppProxyDown(t *testing.T) {
 	}
 }
 
+func TestAppCSPAllowsVideo(t *testing.T) {
+	// without its own rule for blob: the browser blocks AvaScan's stream preview
+	if !strings.Contains(appCSP, "media-src 'self' blob:;") {
+		t.Errorf("video from blob: addresses is blocked: %s", appCSP)
+	}
+}
+
 func TestSameOrigin(t *testing.T) {
 	for origin, want := range map[string]bool{
 		"https://enzo.local:9090":    true,
