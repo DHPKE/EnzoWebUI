@@ -11,8 +11,9 @@ import (
 	"strings"
 )
 
-// The proxied interfaces use inline style attributes; everything else stays same-origin.
-const appCSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+// The proxied interfaces use inline style attributes, and AvaScan's stream preview
+// plays video from blob: addresses; everything else stays same-origin.
+const appCSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
 func (s *server) handleAppProxy(w http.ResponseWriter, r *http.Request) {
 	a := appByID(r.PathValue("id"))
